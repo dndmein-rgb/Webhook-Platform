@@ -1,0 +1,4 @@
+{
+  "extends": "@whk/tsconfig/base.json",
+  "include": ["src/**/*.ts", "test/**/*.ts", "*.config.ts", "vitest.integration.config.tsnfig.ts"]
+}
