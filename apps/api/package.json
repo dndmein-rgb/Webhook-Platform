@@ -6,19 +6,28 @@
   "scripts": {
     "dev": "tsx watch --env-file=../../.env src/main.ts",
     "build": "tsup",
+    "start": "node dist/main.js",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:integration": "vitest run --config vitest.integration.config.ts --passWithNoTests"
   },
   "dependencies": {
-    "express": "^5.0.1",
-    "pino": "^9.5.0",
-    "zod": "^3.24.0"
+    "@node-rs/argon2": "^2.0.2",
+    "@whk/db": "workspace:*",
+    "@whk/observability": "workspace:*",
+    "cookie-parser": "^1.4.7",
+    "cors": "^2.8.5",
+    "express": "^5.1.0",
+    "helmet": "^8.0.0",
+    "ioredis": "^5.4.2",
+    "jose": "^6.0.11",
+    "zod": "^4.1.0"
   },
   "devDependencies": {
+    "@types/cookie-parser": "^1.4.8",
+    "@types/cors": "^2.8.17",
     "@types/express": "^5.0.0",
     "@types/node": "^22.9.0",
-    "@whk/observability": "workspace:*",
     "@whk/tsconfig": "workspace:*",
     "tsup": "^8.3.5",
     "tsx": "^4.19.2",

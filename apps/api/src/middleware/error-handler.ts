@@ -1,6 +1,6 @@
 import type { ErrorRequestHandler, NextFunction, Request, Response } from "express";
 import { getContext, type Logger } from "@whk/observability";
-import { AppError, NotFoundError } from "../lib/errors";
+import { AppError, NotFoundError } from "../lib/errors.js";
 
 export function notFoundHandler(_req: Request, _res: Response, next: NextFunction): void {
   next(new NotFoundError("Route not found"));

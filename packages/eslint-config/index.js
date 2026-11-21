@@ -11,7 +11,15 @@ export function createConfig({ tsconfigRootDir }) {
     {
       languageOptions: {
         globals: globals.node,
-        parserOptions: { projectService: true, tsconfigRootDir },
+        parserOptions: {
+          projectService: {
+            allowDefaultProject: [
+              "prisma.config.ts",
+              // add others if you have them, e.g. "vitest.config.ts", "*.config.ts"
+            ],
+          },
+          tsconfigRootDir,
+        },
       },
       rules: {
         "@typescript-eslint/no-floating-promises": "error",

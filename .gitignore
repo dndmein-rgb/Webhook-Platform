@@ -4,3 +4,10 @@ coverage
 .turbo
 .env
 *.log
+packages/db/src/generated
+.env
+*.pem
+dist
+coverage
+.turbo
+packages/db/src/generated
