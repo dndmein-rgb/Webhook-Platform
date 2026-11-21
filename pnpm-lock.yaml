@@ -47,6 +47,9 @@ importers:
       '@whk/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@whk/domain':
+        specifier: workspace:*
+        version: link:../../packages/domain
       '@whk/observability':
         specifier: workspace:*
         version: link:../../packages/observability

@@ -8,6 +8,8 @@ const valid = {
   // Minimal PEM-shaped values — loadEnv only checks non-empty + \\n → newline transform.
   JWT_PRIVATE_KEY_PEM: "-----BEGIN PRIVATE KEY-----\\nTEST\\n-----END PRIVATE KEY-----",
   JWT_PUBLIC_KEY_PEM: "-----BEGIN PUBLIC KEY-----\\nTEST\\n-----END PUBLIC KEY-----",
+  SECRET_ENCRYPTION_KEYS: "1:" + Buffer.alloc(32, 1).toString("base64"),
+  SECRET_ENCRYPTION_ACTIVE_KEY_ID: "1",
 };
 
 describe("loadEnv", () => {

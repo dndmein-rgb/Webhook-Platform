@@ -14,6 +14,10 @@ import { getDummyHash } from "./modules/auth/password.js";
 import { createAccessTokenService } from "./modules/auth/tokens.js";
 import { ProjectsRepository } from "./modules/projects/projects.repository.js";
 import { ProjectsService } from "./modules/projects/projects.service.js";
+import { parseKeyRing } from "./lib/secret-crypto.js";
+import { systemResolver } from "./modules/endpoints/endpoint-address.js";
+import { EndpointsRepository } from "./modules/endpoints/endpoints.repository.js";
+import { EndpointsService } from "./modules/endpoints/endpoints.service.js";
 
 async function main(): Promise<void> {
   // Fail fast: an invalid env stops startup before any connection is opened.
@@ -47,6 +51,18 @@ async function main(): Promise<void> {
   // Wiring: each service gets its dependencies explicitly. No globals, no singletons.
   const audit = new AuditService(new AuditRepository(prisma));
 
+  const endpoints = new EndpointsService({
+    repo: new EndpointsRepository(prisma),
+    audit,
+    keyRing: parseKeyRing(env.SECRET_ENCRYPTION_KEYS, env.SECRET_ENCRYPTION_ACTIVE_KEY_ID),
+    resolve: systemResolver,
+    options: {
+      allowHttp: env.ENDPOINT_ALLOW_HTTP,
+      allowPrivateNetworks: env.ENDPOINT_ALLOW_PRIVATE_NETWORKS,
+      graceHours: env.SECRET_ROTATION_GRACE_HOURS,
+    },
+  });
+
   const auth = new AuthService({
     repo: new AuthRepository(prisma),
     lockout: new LoginLockout(redis),
@@ -60,8 +76,17 @@ async function main(): Promise<void> {
 
   const apiKeys = new ApiKeysService(new ApiKeysRepository(prisma), audit, redis, logger);
 
-  const app = createApp({ env, logger, prisma, redis, accessTokens, auth, projects, apiKeys });
-
+  const app = createApp({
+    env,
+    logger,
+    prisma,
+    redis,
+    accessTokens,
+    auth,
+    projects,
+    apiKeys,
+    endpoints,
+  });
   const server = app.listen(env.PORT, () => {
     logger.info({ port: env.PORT, env: env.NODE_ENV }, "api listening");
   });

@@ -15,6 +15,7 @@
     "@node-rs/argon2": "^2.0.2",
     "@whk/db": "workspace:*",
     "@whk/observability": "workspace:*",
+    "@whk/domain": "workspace:*",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
     "express": "^5.1.0",

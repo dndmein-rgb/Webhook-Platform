@@ -33,6 +33,9 @@ import { createHealthService } from "./modules/health/health.service.js";
 import { createProjectsController } from "./modules/projects/projects.controller.js";
 import { createProjectsRouter } from "./modules/projects/projects.routes.js";
 import type { ProjectsService } from "./modules/projects/projects.service.js";
+import type { EndpointsService } from "./modules/endpoints/endpoints.service.js";
+import { createEndpointsController } from "./modules/endpoints/endpoints.controller.js";
+import { createEndpointsRouter } from "./modules/endpoints/endpoints.routes.js";
 
 export interface AppDeps {
   env: Env;
@@ -43,6 +46,7 @@ export interface AppDeps {
   auth: AuthService;
   projects: ProjectsService;
   apiKeys: ApiKeysService;
+  endpoints: EndpointsService;
 }
 
 export function createApp(d: AppDeps): Express {
@@ -141,6 +145,11 @@ export function createApp(d: AppDeps): Express {
     createApiKeysRouter(apiKeysController, [authenticate, requireOwner]),
   );
 
+  const endpointsController = createEndpointsController(d.endpoints);
+  app.use(
+    "/v1/projects/:projectId/endpoints",
+    createEndpointsRouter(endpointsController, [authenticate, requireOwner]),
+  );
   // ── 404 + Error handler ───────────────────────────────────
 
   app.use((_req, _res, next) => {

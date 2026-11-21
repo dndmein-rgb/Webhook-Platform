@@ -7,6 +7,14 @@ datasource db {
   provider = "postgresql"
 }
 
+enum EndpointStatus{
+  active 
+  paused
+  disabled
+  
+  @@map("endpoint_status")
+}
+
 model User {
   id           String   @id @default(cuid())
   email        String   @unique
@@ -47,6 +55,7 @@ model Project {
 
   owner   User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   apiKeys ApiKey[]
+  endpoints  Endpoint[]
 
   @@index([ownerId, createdAt])
   @@map("projects")
@@ -87,4 +96,40 @@ model AuditLog {
   @@index([projectId, createdAt])
   @@index([actorType, actorId, createdAt])
   @@map("audit_logs")
+}
+
+model Endpoint {
+  id              String         @id @default(cuid())
+  projectId       String         @map("project_id")
+  url             String
+  status          EndpointStatus @default(active)
+  eventTypes      String[]       @map("event_types")
+  timeoutMs       Int            @default(10000) @map("timeout_ms")
+  rateLimitPerMin Int?           @map("rate_limit_per_min")
+  createdAt       DateTime       @default(now()) @map("created_at")
+  updatedAt       DateTime       @updatedAt @map("updated_at")
+
+  project Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  secrets EndpointSecret[]
+
+  @@index([projectId, createdAt])
+  @@map("endpoints")
+}
+
+// Secrets are a separate table so rotation can keep the old one valid during a grace window.
+
+model EndpointSecret {
+  id         String    @id @default(cuid())
+  endpointId String    @map("endpoint_id")
+  version    Int
+  ciphertext String // AES-256-GCM, see lib/secret-crypto.ts
+  createdAt  DateTime  @default(now()) @map("created_at")
+  // null = current signing secret. Set = retired, still valid until this instant.
+  expiresAt  DateTime? @map("expires_at")
+
+  endpoint Endpoint @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+
+  @@unique([endpointId, version])
+  @@index([endpointId, expiresAt])
+  @@map("endpoint_secrets")
 }
