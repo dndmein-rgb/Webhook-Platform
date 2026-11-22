@@ -31,3 +31,7 @@ export function withTx<T>(
 export function isUniqueViolation(err: unknown): boolean {
   return err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002";
 }
+
+export function deliveryDedupeKey(eventId: string, endpointId: string): string {
+  return `${eventId}:${endpointId}`;
+}

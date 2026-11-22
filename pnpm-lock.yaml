@@ -136,6 +136,12 @@ importers:
 
   apps/worker:
     dependencies:
+      '@whk/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      '@whk/domain':
+        specifier: workspace:*
+        version: link:../../packages/domain
       pino:
         specifier: ^9.5.0
         version: 9.14.0

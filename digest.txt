@@ -67,6 +67,12 @@ Directory structure:
     │   │   │   │   │   ├── endpoints.routes.ts
     │   │   │   │   │   ├── endpoints.schemas.ts
     │   │   │   │   │   └── endpoints.service.ts
+    │   │   │   │   ├── events/
+    │   │   │   │   │   ├── events.controller.ts
+    │   │   │   │   │   ├── events.repository.ts
+    │   │   │   │   │   ├── events.routes.ts
+    │   │   │   │   │   ├── events.schemas.ts
+    │   │   │   │   │   └── events.service.ts
     │   │   │   │   ├── health/
     │   │   │   │   │   ├── health.controller.ts
     │   │   │   │   │   ├── health.routes.ts
@@ -81,11 +87,11 @@ Directory structure:
     │   │   │       └── express.d.ts
     │   │   └── test/
     │   │       ├── integration/
+    │   │       │   ├── endpoints.test.ts
     │   │       │   └── .gitkeep
     │   │       └── unit/
     │   │           ├── app.test.ts
     │   │           ├── endpoint-address.test.ts
-    │   │           ├── endpoints.test.ts
     │   │           ├── env.test.ts
     │   │           ├── health.service.test.ts
     │   │           ├── secret-crypto.test.ts
@@ -146,18 +152,29 @@ Directory structure:
     │   │   ├── src/
     │   │   │   ├── assert-never.ts
     │   │   │   ├── endpoint-url.ts
+    │   │   │   ├── event-type-match.ts
     │   │   │   ├── index.ts
+    │   │   │   ├── payload-hash.ts
     │   │   │   └── ssrf-rules.ts
     │   │   └── test/
     │   │       └── unit/
     │   │           ├── assert-never.test.ts
     │   │           ├── endpoint-url.test.ts
+    │   │           ├── event-type-match.test.ts
+    │   │           ├── payload-hash.test.ts
     │   │           └── ssrf-rules.test.ts
     │   ├── eslint-config/
     │   │   ├── index.d.ts
     │   │   ├── index.js
     │   │   ├── package.json
     │   │   └── tsconfig.json
+    │   ├── event-bus/
+    │   │   ├── package.json
+    │   │   ├── tsconfig.json
+    │   │   └── src/
+    │   │       ├── event-bus.ts
+    │   │       ├── index.ts
+    │   │       └── postgres-outbox.ts
     │   ├── observability/
     │   │   ├── package.json
     │   │   ├── tsconfig.json
@@ -359,6 +376,9 @@ importers:
       '@whk/domain':
         specifier: workspace:*
         version: link:../../packages/domain
+      '@whk/event-bus':
+        specifier: workspace:*
+        version: link:../../packages/event-bus
       '@whk/observability':
         specifier: workspace:*
         version: link:../../packages/observability
@@ -529,6 +549,19 @@ importers:
       '@whk/tsconfig':
         specifier: workspace:*
         version: link:../tsconfig
+
+  packages/event-bus:
+    dependencies:
+      '@whk/db':
+        specifier: workspace:*
+        version: link:../db
+    devDependencies:
+      '@whk/tsconfig':
+        specifier: workspace:*
+        version: link:../tsconfig
+      typescript:
+        specifier: ^5.7.2
+        version: 5.9.3
 
   packages/observability:
     dependencies:
@@ -7134,6 +7167,7 @@ FILE: apps/api/package.json
     "@whk/db": "workspace:*",
     "@whk/observability": "workspace:*",
     "@whk/domain": "workspace:*",
+    "@whk/event-bus": "workspace:*",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
     "express": "^5.1.0",
@@ -7229,7 +7263,11 @@ import type { Env } from "./config/env.js";
 import { AppError } from "./lib/errors.js";
 
 import { authenticateUser } from "./middleware/authenticate-user.js";
-import { requireProjectOwner } from "./middleware/authorize.js";
+import {
+  requireApiKeyForProject,
+  requireProjectOwner,
+  requireScope,
+} from "./middleware/authorize.js";
 import { createErrorHandler } from "./middleware/error-handler.js";
 import { createRateLimiter } from "./middleware/rate-limit.js";
 import { requestContext } from "./middleware/request-context.js";
@@ -7255,6 +7293,11 @@ import type { EndpointsService } from "./modules/endpoints/endpoints.service.js"
 import { createEndpointsController } from "./modules/endpoints/endpoints.controller.js";
 import { createEndpointsRouter } from "./modules/endpoints/endpoints.routes.js";
 
+import { createEventsController } from "./modules/events/events.controller.js";
+import { createEventsRouter } from "./modules/events/events.routes.js";
+import type { EventsService } from "./modules/events/events.service.js";
+import { authenticateApiKey } from "./middleware/authenticate-api-key.js";
+
 export interface AppDeps {
   env: Env;
   logger: Logger;
@@ -7265,6 +7308,7 @@ export interface AppDeps {
   projects: ProjectsService;
   apiKeys: ApiKeysService;
   endpoints: EndpointsService;
+  events: EventsService;
 }
 
 export function createApp(d: AppDeps): Express {
@@ -7291,7 +7335,7 @@ export function createApp(d: AppDeps): Express {
   );
 
   // Request parsing.
-  app.use(express.json({ limit: "100kb" }));
+  app.use(express.json({ limit: "257kb" }));
   app.use(cookieParser());
 
   // â”€â”€ Health â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -7368,6 +7412,20 @@ export function createApp(d: AppDeps): Express {
     "/v1/projects/:projectId/endpoints",
     createEndpointsRouter(endpointsController, [authenticate, requireOwner]),
   );
+
+  // â”€â”€ Events â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  const apiKeyAuth = authenticateApiKey(d.apiKeys);
+
+  const eventsController = createEventsController(d.events);
+  app.use(
+    "/v1/projects/:projectId/events",
+    createEventsRouter(eventsController, {
+      user: [authenticate, requireOwner],
+      ingest: [apiKeyAuth, requireApiKeyForProject(), requireScope("events:write")],
+    }),
+  );
+
   // â”€â”€ 404 + Error handler â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
   app.use((_req, _res, next) => {
@@ -7405,6 +7463,9 @@ import { parseKeyRing } from "./lib/secret-crypto.js";
 import { systemResolver } from "./modules/endpoints/endpoint-address.js";
 import { EndpointsRepository } from "./modules/endpoints/endpoints.repository.js";
 import { EndpointsService } from "./modules/endpoints/endpoints.service.js";
+import { PostgresOutboxBus } from "@whk/event-bus";
+import { EventsService } from "./modules/events/events.service.js";
+import { EventsRepository } from "./modules/events/events.repository.js";
 
 async function main(): Promise<void> {
   // Fail fast: an invalid env stops startup before any connection is opened.
@@ -7463,6 +7524,8 @@ async function main(): Promise<void> {
 
   const apiKeys = new ApiKeysService(new ApiKeysRepository(prisma), audit, redis, logger);
 
+  const events = new EventsService(new EventsRepository(prisma), new PostgresOutboxBus(), audit);
+
   const app = createApp({
     env,
     logger,
@@ -7473,6 +7536,7 @@ async function main(): Promise<void> {
     projects,
     apiKeys,
     endpoints,
+    events,
   });
   const server = app.listen(env.PORT, () => {
     logger.info({ port: env.PORT, env: env.NODE_ENV }, "api listening");
@@ -7936,6 +8000,19 @@ export function requireProjectOwner(projects: ProjectsService): RequestHandler {
     const { projectId } = parse(paramsSchema, req.params);
     const project = await projects.getOwned(projectId, requireUserId(req));
     req.project = { id: project.id, name: project.name };
+    next();
+  };
+}
+
+const apiKeyProjectParams = z.object({ projectId: z.string().min(1).max(64) });
+
+/** An API key may only act inside the project it was issued for. 404 on mismatch, same as tenancy elsewhere. */
+export function requireApiKeyForProject(): RequestHandler {
+  return (req, _res, next) => {
+    const { projectId } = parse(apiKeyProjectParams, req.params);
+    if (requireApiKey(req).projectId !== projectId) {
+      throw new AppError(404, "project_not_found", "Project not found");
+    }
     next();
   };
 }
@@ -9570,6 +9647,272 @@ export class EndpointsService {
 
 
 ================================================
+FILE: apps/api/src/modules/events/events.controller.ts
+================================================
+import type { Request, Response } from "express";
+import type { Event } from "@whk/db";
+import { AppError } from "../../lib/errors.js";
+import { parse, requireApiKey, requireProject } from "../../lib/request.js";
+import {
+  createEventBodySchema,
+  eventParamsSchema,
+  idempotencyHeaderSchema,
+} from "./events.schemas.js";
+import type { EventsService } from "./events.service.js";
+
+const dto = (e: Event) => ({
+  id: e.id,
+  type: e.type,
+  payload: e.payload,
+  createdAt: e.createdAt,
+});
+
+export function createEventsController(service: EventsService) {
+  return {
+    ingest: async (req: Request, res: Response) => {
+      const rawKey = req.get("idempotency-key");
+      if (rawKey === undefined) {
+        throw new AppError(400, "missing_idempotency_key", "Idempotency-Key header is required");
+      }
+      const key = parse(idempotencyHeaderSchema, rawKey);
+      const body = parse(createEventBodySchema, req.body);
+      const apiKey = requireApiKey(req);
+
+      const result = await service.ingest(apiKey.projectId, apiKey.id, body, key);
+      res
+        .status(result.replayed ? 200 : 202)
+        .set("Idempotent-Replayed", String(result.replayed))
+        .json(dto(result.event));
+    },
+
+    list: async (req: Request, res: Response) => {
+      const events = await service.list(requireProject(req).id);
+      res.json({ data: events.map(dto) });
+    },
+
+    get: async (req: Request, res: Response) => {
+      const { eventId } = parse(eventParamsSchema, req.params);
+      const event = await service.get(requireProject(req).id, eventId);
+      res.json(dto(event));
+    },
+  };
+}
+
+export type EventsController = ReturnType<typeof createEventsController>;
+
+
+
+================================================
+FILE: apps/api/src/modules/events/events.repository.ts
+================================================
+import {
+  isUniqueViolation,
+  type Prisma,
+  withTx,
+  type DbClient,
+  type Event,
+  type TxClient,
+} from "@whk/db";
+
+export interface NewEvent {
+  projectId: string;
+  type: string;
+  payload: Prisma.InputJsonObject;
+  payloadHash: string;
+  idempotencyKey: string;
+}
+
+export class EventsRepository {
+  constructor(private readonly db: DbClient) {}
+
+  findByIdempotencyKey(projectId: string, idempotencyKey: string): Promise<Event | null> {
+    return this.db.event.findUnique({
+      where: { projectId_idempotencyKey: { projectId, idempotencyKey } },
+    });
+  }
+
+  /**
+   * Inserts the event and its outbox row in one transaction.
+   * Returns null if a concurrent request with the same key won the unique index.
+   */
+  async createWithOutbox(
+    data: NewEvent,
+    publish: (tx: TxClient, eventId: string) => Promise<void>,
+  ): Promise<Event | null> {
+    try {
+      return await withTx(this.db, async (tx) => {
+        const event = await tx.event.create({ data });
+        await publish(tx, event.id);
+        return event;
+      });
+    } catch (err) {
+      if (isUniqueViolation(err)) return null;
+      throw err;
+    }
+  }
+
+  listByProject(projectId: string, limit: number): Promise<Event[]> {
+    return this.db.event.findMany({
+      where: { projectId },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: limit,
+    });
+  }
+
+  findOwned(projectId: string, id: string): Promise<Event | null> {
+    return this.db.event.findFirst({ where: { id, projectId } });
+  }
+}
+
+
+
+================================================
+FILE: apps/api/src/modules/events/events.routes.ts
+================================================
+import { Router, type RequestHandler } from "express";
+import type { EventsController } from "./events.controller.js";
+
+export interface EventsRouteGuards {
+  /** Guards for list and get: user JWT plus project ownership. */
+  user: RequestHandler[];
+  /** Guards for ingest: API key, project match, and scope. */
+  ingest: RequestHandler[];
+}
+
+export function createEventsRouter(
+  controller: EventsController,
+  guards: EventsRouteGuards,
+): Router {
+  const router = Router({ mergeParams: true });
+  router.use((_req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    next();
+  });
+
+  router.post("/", ...guards.ingest, controller.ingest);
+  router.get("/", ...guards.user, controller.list);
+  router.get("/:eventId", ...guards.user, controller.get);
+
+  return router;
+}
+
+
+
+================================================
+FILE: apps/api/src/modules/events/events.schemas.ts
+================================================
+import { z } from "zod";
+
+const EVENT_TYPE = /^[a-z0-9_-]+(\.[a-z0-9_-]+)*$/; // concrete types only, no wildcards
+
+export const createEventBodySchema = z
+  .object({
+    type: z.string().min(1).max(100).regex(EVENT_TYPE, "invalid event type"),
+    payload: z.unknown().refine((v) => v !== undefined, "payload is required"),
+  })
+  .strict();
+
+export const idempotencyHeaderSchema = z.string().trim().min(1).max(255);
+
+export const eventParamsSchema = z.object({ eventId: z.string().min(1).max(64) });
+
+
+
+================================================
+FILE: apps/api/src/modules/events/events.service.ts
+================================================
+import { hashPayload } from "@whk/domain";
+import type { Event, Prisma } from "@whk/db";
+import type { PostgresOutboxBus } from "@whk/event-bus";
+import { AppError } from "../../lib/errors.js";
+import type { AuditService } from "../audit/audit.service.js";
+import type { EventsRepository } from "./events.repository.js";
+
+export const MAX_PAYLOAD_BYTES = 256 * 1024;
+
+export interface IngestResult {
+  event: Event;
+  replayed: boolean;
+}
+
+export class EventsService {
+  constructor(
+    private readonly repo: EventsRepository,
+    private readonly bus: PostgresOutboxBus,
+    private readonly audit: AuditService,
+  ) {}
+
+  async ingest(
+    projectId: string,
+    apiKeyId: string,
+    input: { type: string; payload: unknown },
+    idempotencyKey: string,
+  ): Promise<IngestResult> {
+    const serialized = JSON.stringify(input.payload);
+    if (Buffer.byteLength(serialized, "utf8") > MAX_PAYLOAD_BYTES) {
+      throw new AppError(413, "payload_too_large", "Payload exceeds 256 KB");
+    }
+
+    const payload = input.payload as Prisma.InputJsonObject;
+    const payloadHash = hashPayload(payload);
+
+    const existing = await this.repo.findByIdempotencyKey(projectId, idempotencyKey);
+    if (existing) return this.resolveReplay(existing, payloadHash);
+
+    const created = await this.repo.createWithOutbox(
+      { projectId, type: input.type, payload, payloadHash, idempotencyKey },
+      (tx, eventId) =>
+        this.bus.publish(tx, {
+          eventId,
+          topic: "events",
+          key: projectId,
+          payload: { projectId, type: input.type },
+        }),
+    );
+
+    if (created) {
+      await this.audit.record({
+        actorType: "api_key",
+        actorId: apiKeyId,
+        projectId,
+        action: "event.ingest",
+        resource: "event",
+        resourceId: created.id,
+      });
+      return { event: created, replayed: false };
+    }
+
+    // Lost the race to a concurrent identical request: read the winner.
+    const winner = await this.repo.findByIdempotencyKey(projectId, idempotencyKey);
+    if (!winner) throw new AppError(409, "conflict", "Concurrent ingest conflict; retry");
+    return this.resolveReplay(winner, payloadHash);
+  }
+
+  private resolveReplay(existing: Event, payloadHash: string): IngestResult {
+    if (existing.payloadHash !== payloadHash) {
+      throw new AppError(
+        422,
+        "idempotency_key_reused",
+        "Idempotency key was already used with a different payload",
+      );
+    }
+    return { event: existing, replayed: true };
+  }
+
+  list(projectId: string) {
+    return this.repo.listByProject(projectId, 100);
+  }
+
+  async get(projectId: string, id: string): Promise<Event> {
+    const event = await this.repo.findOwned(projectId, id);
+    if (!event) throw new AppError(404, "event_not_found", "Event not found");
+    return event;
+  }
+}
+
+
+
+================================================
 FILE: apps/api/src/modules/health/health.controller.ts
 ================================================
 // modules/health/health.controller.ts
@@ -9786,11 +10129,11 @@ export function createProjectsRouter(o: {
 
   router.use(o.authenticate);
 
-  router.post("/", o.controller.create);
-  router.get("/", o.controller.list);
-  router.get("/:projectId", o.requireOwner, o.controller.get);
-  router.patch("/:projectId", o.requireOwner, o.controller.rename);
-  router.delete("/:projectId", o.requireOwner, o.controller.remove);
+  router.post("/", o.authenticate, o.controller.create);
+  router.get("/", o.authenticate, o.controller.list);
+  router.get("/:projectId", o.authenticate, o.requireOwner, o.controller.get);
+  router.patch("/:projectId", o.authenticate, o.requireOwner, o.controller.rename);
+  router.delete("/:projectId", o.authenticate, o.requireOwner, o.controller.remove);
 
   return router;
 }
@@ -9910,6 +10253,112 @@ export {};
 
 
 ================================================
+FILE: apps/api/test/integration/endpoints.test.ts
+================================================
+import { randomBytes } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createPrismaClient, type DbClient } from "@whk/db";
+import { AuditRepository } from "../../src/modules/audit/audit.repository";
+import { AuditService } from "../../src/modules/audit/audit.service";
+import { parseKeyRing } from "../../src/lib/secret-crypto";
+import { EndpointsRepository } from "../../src/modules/endpoints/endpoints.repository";
+import { EndpointsService } from "../../src/modules/endpoints/endpoints.service";
+
+const url = process.env.DATABASE_URL;
+if (!url) throw new Error("DATABASE_URL is required for integration tests");
+
+const db: DbClient = createPrismaClient(url);
+const meta = { ip: "127.0.0.1" };
+const keyRing = parseKeyRing(`1:${randomBytes(32).toString("base64")}`, 1);
+
+const service = new EndpointsService({
+  repo: new EndpointsRepository(db),
+  audit: new AuditService(new AuditRepository(db)),
+  keyRing,
+  resolve: () => Promise.resolve(["93.184.216.34"]),
+  options: {
+    allowHttp: false,
+    allowPrivateNetworks: false,
+    graceHours: 24,
+  },
+});
+
+const emails = ["ep-a@test.local", "ep-b@test.local"];
+let userA: string;
+let userB: string;
+let projectA: string;
+let projectB: string;
+
+beforeAll(async () => {
+  await db.user.deleteMany({ where: { email: { in: emails } } });
+  const a = await db.user.create({ data: { email: emails[0]!, passwordHash: "x" } });
+  const b = await db.user.create({ data: { email: emails[1]!, passwordHash: "x" } });
+  userA = a.id;
+  userB = b.id;
+  projectA = (await db.project.create({ data: { name: "A", ownerId: userA } })).id;
+  projectB = (await db.project.create({ data: { name: "B", ownerId: userB } })).id;
+});
+
+afterAll(async () => {
+  await db.user.deleteMany({ where: { email: { in: emails } } }); // cascades projects, endpoints, secrets
+  await db.$disconnect();
+});
+
+describe("endpoints tenancy", () => {
+  it("returns 404 for another tenant's endpoint and hides it from listings", async () => {
+    const { endpoint } = await service.create(
+      projectA,
+      userA,
+      { url: "https://hooks.example.com/a", eventTypes: ["*"], timeoutMs: 10_000 },
+      meta,
+    );
+
+    await expect(service.get(projectB, endpoint.id)).rejects.toMatchObject({ status: 404 });
+    await expect(service.pause(projectB, endpoint.id, userB, meta)).rejects.toMatchObject({
+      status: 404,
+    });
+    expect((await service.list(projectB)).map((e) => e.id)).not.toContain(endpoint.id);
+  });
+
+  it("rejects SSRF targets at creation", async () => {
+    await expect(
+      service.create(
+        projectA,
+        userA,
+        { url: "https://127.0.0.1/hook", eventTypes: ["*"], timeoutMs: 10_000 },
+        meta,
+      ),
+    ).rejects.toMatchObject({ status: 422, code: "endpoint_url_rejected" });
+  });
+});
+
+describe("secret rotation", () => {
+  it("keeps exactly one current secret under concurrent rotation", async () => {
+    const { endpoint } = await service.create(
+      projectA,
+      userA,
+      { url: "https://hooks.example.com/rot", eventTypes: ["*"], timeoutMs: 10_000 },
+      meta,
+    );
+
+    const results = await Promise.allSettled([
+      service.rotateSecret(projectA, endpoint.id, userA, meta),
+      service.rotateSecret(projectA, endpoint.id, userA, meta),
+    ]);
+
+    for (const r of results) {
+      if (r.status === "rejected") expect(r.reason).toMatchObject({ status: 409 });
+    }
+
+    const rows = await db.endpointSecret.findMany({ where: { endpointId: endpoint.id } });
+    expect(rows.filter((r) => r.expiresAt === null)).toHaveLength(1);
+    expect(rows.length).toBe(1 + results.filter((r) => r.status === "fulfilled").length);
+  });
+});
+
+
+
+================================================
 FILE: apps/api/test/integration/.gitkeep
 ================================================
 [Empty file]
@@ -10020,112 +10469,6 @@ describe("assertHostResolvesPublicly", () => {
     await expect(assertHostResolvesPublicly("8.8.8.8", resolve)).resolves.toBeUndefined();
 
     expect(resolve).not.toHaveBeenCalled();
-  });
-});
-
-
-
-================================================
-FILE: apps/api/test/unit/endpoints.test.ts
-================================================
-import { randomBytes } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createPrismaClient, type DbClient } from "@whk/db";
-import { AuditRepository } from "../../src/modules/audit/audit.repository";
-import { AuditService } from "../../src/modules/audit/audit.service";
-import { parseKeyRing } from "../../src/lib/secret-crypto";
-import { EndpointsRepository } from "../../src/modules/endpoints/endpoints.repository";
-import { EndpointsService } from "../../src/modules/endpoints/endpoints.service";
-
-const url = process.env.DATABASE_URL;
-if (!url) throw new Error("DATABASE_URL is required for integration tests");
-
-const db: DbClient = createPrismaClient(url);
-const meta = { ip: "127.0.0.1" };
-const keyRing = parseKeyRing(`1:${randomBytes(32).toString("base64")}`, 1);
-
-const service = new EndpointsService({
-  repo: new EndpointsRepository(db),
-  audit: new AuditService(new AuditRepository(db)),
-  keyRing,
-  resolve: () => Promise.resolve(["93.184.216.34"]),
-  options: {
-    allowHttp: false,
-    allowPrivateNetworks: false,
-    graceHours: 24,
-  },
-});
-
-const emails = ["ep-a@test.local", "ep-b@test.local"];
-let userA: string;
-let userB: string;
-let projectA: string;
-let projectB: string;
-
-beforeAll(async () => {
-  await db.user.deleteMany({ where: { email: { in: emails } } });
-  const a = await db.user.create({ data: { email: emails[0]!, passwordHash: "x" } });
-  const b = await db.user.create({ data: { email: emails[1]!, passwordHash: "x" } });
-  userA = a.id;
-  userB = b.id;
-  projectA = (await db.project.create({ data: { name: "A", ownerId: userA } })).id;
-  projectB = (await db.project.create({ data: { name: "B", ownerId: userB } })).id;
-});
-
-afterAll(async () => {
-  await db.user.deleteMany({ where: { email: { in: emails } } }); // cascades projects, endpoints, secrets
-  await db.$disconnect();
-});
-
-describe("endpoints tenancy", () => {
-  it("returns 404 for another tenant's endpoint and hides it from listings", async () => {
-    const { endpoint } = await service.create(
-      projectA,
-      userA,
-      { url: "https://hooks.example.com/a", eventTypes: ["*"], timeoutMs: 10_000 },
-      meta,
-    );
-
-    await expect(service.get(projectB, endpoint.id)).rejects.toMatchObject({ status: 404 });
-    await expect(service.pause(projectB, endpoint.id, userB, meta)).rejects.toMatchObject({
-      status: 404,
-    });
-    expect((await service.list(projectB)).map((e) => e.id)).not.toContain(endpoint.id);
-  });
-
-  it("rejects SSRF targets at creation", async () => {
-    await expect(
-      service.create(
-        projectA,
-        userA,
-        { url: "https://127.0.0.1/hook", eventTypes: ["*"], timeoutMs: 10_000 },
-        meta,
-      ),
-    ).rejects.toMatchObject({ status: 422, code: "endpoint_url_rejected" });
-  });
-});
-
-describe("secret rotation", () => {
-  it("keeps exactly one current secret under concurrent rotation", async () => {
-    const { endpoint } = await service.create(
-      projectA,
-      userA,
-      { url: "https://hooks.example.com/rot", eventTypes: ["*"], timeoutMs: 10_000 },
-      meta,
-    );
-
-    const results = await Promise.allSettled([
-      service.rotateSecret(projectA, endpoint.id, userA, meta),
-      service.rotateSecret(projectA, endpoint.id, userA, meta),
-    ]);
-
-    for (const r of results) {
-      if (r.status === "rejected") expect(r.reason).toMatchObject({ status: 409 });
-    }
-
-    const rows = await db.endpointSecret.findMany({ where: { endpointId: endpoint.id } });
-    expect(rows.filter((r) => r.expiresAt === null)).toHaveLength(1);
-    expect(rows.length).toBe(1 + results.filter((r) => r.status === "fulfilled").length);
   });
 });
 
@@ -11185,6 +11528,7 @@ model Project {
   owner   User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   apiKeys ApiKey[]
   endpoints  Endpoint[]
+  events      Event[]
 
   @@index([ownerId, createdAt])
   @@map("projects")
@@ -11240,6 +11584,7 @@ model Endpoint {
 
   project Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
   secrets EndpointSecret[]
+  deliveries Delivery[]
 
   @@index([projectId, createdAt])
   @@map("endpoints")
@@ -11261,6 +11606,101 @@ model EndpointSecret {
   @@unique([endpointId, version])
   @@index([endpointId, expiresAt])
   @@map("endpoint_secrets")
+}
+
+model Event{
+  id              String         @id@default(cuid())
+  projectId         String
+  type               String
+  payload             Json
+  payloadHash    String   @map("payload_hash")
+  idempotencyKey String   @map("idempotency_key")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  project    Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  deliveries Delivery[]
+  outbox     OutboxMessage[]
+
+  @@unique([projectId, idempotencyKey])
+  @@index([projectId, createdAt])
+  @@map("events")
+}
+
+model OutboxMessage {
+  id           String    @id @default(cuid())
+  eventId      String    @map("event_id")
+  topic        String
+  key          String
+  payload      Json
+  traceContext Json?     @map("trace_context")
+  attempts     Int       @default(0)
+  lastError    String?   @map("last_error")
+  status       OutboxStatus @default(pending)
+  createdAt    DateTime  @default(now()) @map("created_at")
+  publishedAt  DateTime? @map("published_at")
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+  @@map("outbox_messages")
+}
+
+enum OutboxStatus {
+  pending
+  published
+  failed
+
+  @@map("outbox_status")
+}
+
+enum DeliveryStatus {
+  pending
+  in_flight
+  succeeded
+  dead
+
+  @@map("delivery_status")
+}
+
+model Delivery {
+  id            String         @id @default(cuid())
+  eventId       String         @map("event_id")
+  endpointId    String         @map("endpoint_id")
+  replayOfId    String?        @map("replay_of_id")
+  dedupeKey     String         @unique @map("dedupe_key")
+  status        DeliveryStatus @default(pending)
+  attemptCount  Int            @default(0) @map("attempt_count")
+  nextAttemptAt DateTime       @default(now()) @map("next_attempt_at")
+  lockedUntil   DateTime?      @map("locked_until")
+  deadReason    String?        @map("dead_reason")
+  deadAt        DateTime?      @map("dead_at")
+  createdAt     DateTime       @default(now()) @map("created_at")
+  updatedAt     DateTime       @updatedAt @map("updated_at")
+
+  event    Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  endpoint Endpoint @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+
+  attempts DeliveryAttempt[]
+
+  @@index([status, nextAttemptAt])
+  @@index([endpointId, createdAt])
+  @@map("deliveries")
+}
+
+model DeliveryAttempt {
+  id          String   @id @default(cuid())
+  deliveryId  String   @map("delivery_id")
+  attemptNo   Int      @map("attempt_no")
+  statusCode  Int?     @map("status_code")
+  latencyMs   Int?     @map("latency_ms")
+  responseBody String? @map("response_body")
+  errorType   String?  @map("error_type")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  delivery Delivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+
+  @@unique([deliveryId, attemptNo])
+  @@map("delivery_attempts")
 }
 
 
@@ -11428,6 +11868,32 @@ export function checkEndpointUrl(raw: string, policy: EndpointUrlPolicy): Endpoi
 
 
 ================================================
+FILE: packages/domain/src/event-type-match.ts
+================================================
+/**
+ * Does a subscription pattern match an event type?
+ *   "*"        matches everything
+ *   "a.b"      matches exactly "a.b"
+ *   "a.*"      matches "a.anything" (one or more segments), not "a" itself
+ */
+export function matchesEventType(pattern: string, eventType: string): boolean {
+  if (pattern === "*") return true;
+  if (pattern === eventType) return true;
+  if (pattern.endsWith(".*")) {
+    const prefix = pattern.slice(0, -1); // keeps the dot: "a."
+    return eventType.startsWith(prefix) && eventType.length > prefix.length;
+  }
+  return false;
+}
+
+/** An endpoint receives an event if any of its patterns matches. */
+export function endpointWantsEvent(subscriptions: readonly string[], eventType: string): boolean {
+  return subscriptions.some((p) => matchesEventType(p, eventType));
+}
+
+
+
+================================================
 FILE: packages/domain/src/index.ts
 ================================================
 export { assertNever } from "./assert-never";
@@ -11439,6 +11905,30 @@ export {
   type EndpointUrlPolicy,
   type EndpointUrlRejection,
 } from "./endpoint-url";
+
+export { canonicalJson, hashPayload } from "./payload-hash.js";
+export { endpointWantsEvent, matchesEventType } from "./event-type-match.js";
+
+
+
+================================================
+FILE: packages/domain/src/payload-hash.ts
+================================================
+import { createHash } from "node:crypto";
+
+/** Stable JSON: object keys sorted recursively, so equal payloads hash equally. */
+export function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  const entries = Object.keys(value)
+    .sort()
+    .map((k) => `${JSON.stringify(k)}:${canonicalJson((value as Record<string, unknown>)[k])}`);
+  return `{${entries.join(",")}}`;
+}
+
+export function hashPayload(value: unknown): string {
+  return createHash("sha256").update(canonicalJson(value)).digest("hex");
+}
 
 
 
@@ -11756,6 +12246,51 @@ describe("checkEndpointUrl (dev policy)", () => {
 
 
 ================================================
+FILE: packages/domain/test/unit/event-type-match.test.ts
+================================================
+import { describe, expect, it } from "vitest";
+import { endpointWantsEvent, matchesEventType } from "../../src/index";
+
+describe("matchesEventType", () => {
+  it.each([
+    ["*", "order.created", true],
+    ["order.created", "order.created", true],
+    ["order.created", "order.deleted", false],
+    ["order.*", "order.created", true],
+    ["order.*", "order.line.added", true],
+    ["order.*", "order", false],
+    ["order.*", "orders.created", false],
+  ])("pattern %s vs %s -> %s", (pattern, type, expected) => {
+    expect(matchesEventType(pattern, type)).toBe(expected);
+  });
+
+  it("any matching pattern is enough", () => {
+    expect(endpointWantsEvent(["billing.*", "order.created"], "order.created")).toBe(true);
+    expect(endpointWantsEvent(["billing.*"], "order.created")).toBe(false);
+  });
+});
+
+
+
+================================================
+FILE: packages/domain/test/unit/payload-hash.test.ts
+================================================
+import { describe, expect, it } from "vitest";
+import { hashPayload } from "../../src/index";
+
+describe("hashPayload", () => {
+  it("ignores key order", () => {
+    expect(hashPayload({ a: 1, b: { y: 2, x: 1 } })).toBe(hashPayload({ b: { x: 1, y: 2 }, a: 1 }));
+  });
+
+  it("detects a changed value", () => {
+    expect(hashPayload({ a: 1 })).not.toBe(hashPayload({ a: 2 }));
+  });
+});
+
+
+
+================================================
 FILE: packages/domain/test/unit/ssrf-rules.test.ts
 ================================================
 import { describe, expect, it } from "vitest";
@@ -12021,6 +12556,104 @@ FILE: packages/eslint-config/tsconfig.json
 {
   "extends": "@whk/tsconfig/base.json",
   "include": ["index.d.ts"]
+}
+
+
+
+================================================
+FILE: packages/event-bus/package.json
+================================================
+{
+  "name": "@whk/event-bus",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@whk/db": "workspace:*"
+  },
+  "devDependencies": {
+    "@whk/tsconfig": "workspace:*",
+    "typescript": "^5.7.2"
+  }
+}
+
+
+
+================================================
+FILE: packages/event-bus/tsconfig.json
+================================================
+{
+  "extends": "@whk/tsconfig/base.json",
+  "include": ["src", "test", "*.config.ts"]
+}
+
+
+
+================================================
+FILE: packages/event-bus/src/event-bus.ts
+================================================
+import type { Prisma, TxClient } from "@whk/db";
+
+export interface OutboundMessage {
+  eventId: string;
+  topic: string;
+  key: string;
+  payload: Prisma.InputJsonObject;
+  traceContext?: Prisma.InputJsonObject | undefined;
+}
+
+export interface InboundMessage {
+  id: string;
+  topic: string;
+  key: string;
+  payload: Prisma.JsonObject;
+}
+
+export interface EventBus {
+  /** Must be called inside the caller's transaction so the message commits atomically with state. */
+  publish(tx: TxClient, msg: OutboundMessage): Promise<void>;
+  /** Consumer side; the Postgres implementation drives this from the fan-out role. */
+  subscribe(topic: string, handler: (msg: InboundMessage) => Promise<void>): void;
+}
+
+
+
+================================================
+FILE: packages/event-bus/src/index.ts
+================================================
+export * from "./event-bus";
+export { PostgresOutboxBus } from "./postgres-outbox";
+
+
+
+================================================
+FILE: packages/event-bus/src/postgres-outbox.ts
+================================================
+import type { TxClient } from "@whk/db";
+import type { EventBus, InboundMessage, OutboundMessage } from "./event-bus";
+
+export class PostgresOutboxBus implements EventBus {
+  async publish(tx: TxClient, msg: OutboundMessage): Promise<void> {
+    await tx.outboxMessage.create({
+      data: {
+        eventId: msg.eventId,
+        topic: msg.topic,
+        key: msg.key,
+        payload: msg.payload,
+        ...(msg.traceContext !== undefined && { traceContext: msg.traceContext }),
+      },
+    });
+  }
+
+  subscribe(_topic: string, _handler: (msg: InboundMessage) => Promise<void>): void {
+    throw new Error("Subscribe is driven by the fan-out role's poller, not the bus object");
+  }
 }
 
 

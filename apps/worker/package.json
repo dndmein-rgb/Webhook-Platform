@@ -11,7 +11,9 @@
   },
   "dependencies": {
     "pino": "^9.5.0",
-    "zod": "^3.24.0"
+    "zod": "^3.24.0",
+    "@whk/db": "workspace:*",
+    "@whk/domain": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^22.9.0",
