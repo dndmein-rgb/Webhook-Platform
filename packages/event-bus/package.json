@@ -1,0 +1,19 @@
+{
+  "name": "@whk/event-bus",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@whk/db": "workspace:*"
+  },
+  "devDependencies": {
+    "@whk/tsconfig": "workspace:*",
+    "typescript": "^5.7.2"
+  }
+}

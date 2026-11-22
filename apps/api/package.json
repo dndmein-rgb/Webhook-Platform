@@ -16,6 +16,7 @@
     "@whk/db": "workspace:*",
     "@whk/observability": "workspace:*",
     "@whk/domain": "workspace:*",
+    "@whk/event-bus": "workspace:*",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
     "express": "^5.1.0",

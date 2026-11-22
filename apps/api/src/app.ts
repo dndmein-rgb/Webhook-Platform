@@ -11,7 +11,11 @@ import type { Env } from "./config/env.js";
 import { AppError } from "./lib/errors.js";
 
 import { authenticateUser } from "./middleware/authenticate-user.js";
-import { requireProjectOwner } from "./middleware/authorize.js";
+import {
+  requireApiKeyForProject,
+  requireProjectOwner,
+  requireScope,
+} from "./middleware/authorize.js";
 import { createErrorHandler } from "./middleware/error-handler.js";
 import { createRateLimiter } from "./middleware/rate-limit.js";
 import { requestContext } from "./middleware/request-context.js";
@@ -37,6 +41,11 @@ import type { EndpointsService } from "./modules/endpoints/endpoints.service.js"
 import { createEndpointsController } from "./modules/endpoints/endpoints.controller.js";
 import { createEndpointsRouter } from "./modules/endpoints/endpoints.routes.js";
 
+import { createEventsController } from "./modules/events/events.controller.js";
+import { createEventsRouter } from "./modules/events/events.routes.js";
+import type { EventsService } from "./modules/events/events.service.js";
+import { authenticateApiKey } from "./middleware/authenticate-api-key.js";
+
 export interface AppDeps {
   env: Env;
   logger: Logger;
@@ -47,6 +56,7 @@ export interface AppDeps {
   projects: ProjectsService;
   apiKeys: ApiKeysService;
   endpoints: EndpointsService;
+  events: EventsService;
 }
 
 export function createApp(d: AppDeps): Express {
@@ -73,7 +83,7 @@ export function createApp(d: AppDeps): Express {
   );
 
   // Request parsing.
-  app.use(express.json({ limit: "100kb" }));
+  app.use(express.json({ limit: "257kb" }));
   app.use(cookieParser());
 
   // ── Health ────────────────────────────────────────────────
@@ -150,6 +160,20 @@ export function createApp(d: AppDeps): Express {
     "/v1/projects/:projectId/endpoints",
     createEndpointsRouter(endpointsController, [authenticate, requireOwner]),
   );
+
+  // ── Events ───────────────────────────────────────────────
+
+  const apiKeyAuth = authenticateApiKey(d.apiKeys);
+
+  const eventsController = createEventsController(d.events);
+  app.use(
+    "/v1/projects/:projectId/events",
+    createEventsRouter(eventsController, {
+      user: [authenticate, requireOwner],
+      ingest: [apiKeyAuth, requireApiKeyForProject(), requireScope("events:write")],
+    }),
+  );
+
   // ── 404 + Error handler ───────────────────────────────────
 
   app.use((_req, _res, next) => {

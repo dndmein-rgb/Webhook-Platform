@@ -25,3 +25,16 @@ export function requireProjectOwner(projects: ProjectsService): RequestHandler {
     next();
   };
 }
+
+const apiKeyProjectParams = z.object({ projectId: z.string().min(1).max(64) });
+
+/** An API key may only act inside the project it was issued for. 404 on mismatch, same as tenancy elsewhere. */
+export function requireApiKeyForProject(): RequestHandler {
+  return (req, _res, next) => {
+    const { projectId } = parse(apiKeyProjectParams, req.params);
+    if (requireApiKey(req).projectId !== projectId) {
+      throw new AppError(404, "project_not_found", "Project not found");
+    }
+    next();
+  };
+}

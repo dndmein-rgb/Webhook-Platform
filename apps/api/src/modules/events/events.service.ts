@@ -1,0 +1,88 @@
+import { hashPayload } from "@whk/domain";
+import type { Event, Prisma } from "@whk/db";
+import type { PostgresOutboxBus } from "@whk/event-bus";
+import { AppError } from "../../lib/errors.js";
+import type { AuditService } from "../audit/audit.service.js";
+import type { EventsRepository } from "./events.repository.js";
+
+export const MAX_PAYLOAD_BYTES = 256 * 1024;
+
+export interface IngestResult {
+  event: Event;
+  replayed: boolean;
+}
+
+export class EventsService {
+  constructor(
+    private readonly repo: EventsRepository,
+    private readonly bus: PostgresOutboxBus,
+    private readonly audit: AuditService,
+  ) {}
+
+  async ingest(
+    projectId: string,
+    apiKeyId: string,
+    input: { type: string; payload: unknown },
+    idempotencyKey: string,
+  ): Promise<IngestResult> {
+    const serialized = JSON.stringify(input.payload);
+    if (Buffer.byteLength(serialized, "utf8") > MAX_PAYLOAD_BYTES) {
+      throw new AppError(413, "payload_too_large", "Payload exceeds 256 KB");
+    }
+
+    const payload = input.payload as Prisma.InputJsonObject;
+    const payloadHash = hashPayload(payload);
+
+    const existing = await this.repo.findByIdempotencyKey(projectId, idempotencyKey);
+    if (existing) return this.resolveReplay(existing, payloadHash);
+
+    const created = await this.repo.createWithOutbox(
+      { projectId, type: input.type, payload, payloadHash, idempotencyKey },
+      (tx, eventId) =>
+        this.bus.publish(tx, {
+          eventId,
+          topic: "events",
+          key: projectId,
+          payload: { projectId, type: input.type },
+        }),
+    );
+
+    if (created) {
+      await this.audit.record({
+        actorType: "api_key",
+        actorId: apiKeyId,
+        projectId,
+        action: "event.ingest",
+        resource: "event",
+        resourceId: created.id,
+      });
+      return { event: created, replayed: false };
+    }
+
+    // Lost the race to a concurrent identical request: read the winner.
+    const winner = await this.repo.findByIdempotencyKey(projectId, idempotencyKey);
+    if (!winner) throw new AppError(409, "conflict", "Concurrent ingest conflict; retry");
+    return this.resolveReplay(winner, payloadHash);
+  }
+
+  private resolveReplay(existing: Event, payloadHash: string): IngestResult {
+    if (existing.payloadHash !== payloadHash) {
+      throw new AppError(
+        422,
+        "idempotency_key_reused",
+        "Idempotency key was already used with a different payload",
+      );
+    }
+    return { event: existing, replayed: true };
+  }
+
+  list(projectId: string) {
+    return this.repo.listByProject(projectId, 100);
+  }
+
+  async get(projectId: string, id: string): Promise<Event> {
+    const event = await this.repo.findOwned(projectId, id);
+    if (!event) throw new AppError(404, "event_not_found", "Event not found");
+    return event;
+  }
+}

@@ -1,0 +1,50 @@
+import type { Request, Response } from "express";
+import type { Event } from "@whk/db";
+import { AppError } from "../../lib/errors.js";
+import { parse, requireApiKey, requireProject } from "../../lib/request.js";
+import {
+  createEventBodySchema,
+  eventParamsSchema,
+  idempotencyHeaderSchema,
+} from "./events.schemas.js";
+import type { EventsService } from "./events.service.js";
+
+const dto = (e: Event) => ({
+  id: e.id,
+  type: e.type,
+  payload: e.payload,
+  createdAt: e.createdAt,
+});
+
+export function createEventsController(service: EventsService) {
+  return {
+    ingest: async (req: Request, res: Response) => {
+      const rawKey = req.get("idempotency-key");
+      if (rawKey === undefined) {
+        throw new AppError(400, "missing_idempotency_key", "Idempotency-Key header is required");
+      }
+      const key = parse(idempotencyHeaderSchema, rawKey);
+      const body = parse(createEventBodySchema, req.body);
+      const apiKey = requireApiKey(req);
+
+      const result = await service.ingest(apiKey.projectId, apiKey.id, body, key);
+      res
+        .status(result.replayed ? 200 : 202)
+        .set("Idempotent-Replayed", String(result.replayed))
+        .json(dto(result.event));
+    },
+
+    list: async (req: Request, res: Response) => {
+      const events = await service.list(requireProject(req).id);
+      res.json({ data: events.map(dto) });
+    },
+
+    get: async (req: Request, res: Response) => {
+      const { eventId } = parse(eventParamsSchema, req.params);
+      const event = await service.get(requireProject(req).id, eventId);
+      res.json(dto(event));
+    },
+  };
+}
+
+export type EventsController = ReturnType<typeof createEventsController>;

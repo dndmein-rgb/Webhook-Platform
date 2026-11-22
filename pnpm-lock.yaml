@@ -50,6 +50,9 @@ importers:
       '@whk/domain':
         specifier: workspace:*
         version: link:../../packages/domain
+      '@whk/event-bus':
+        specifier: workspace:*
+        version: link:../../packages/event-bus
       '@whk/observability':
         specifier: workspace:*
         version: link:../../packages/observability
@@ -220,6 +223,19 @@ importers:
       '@whk/tsconfig':
         specifier: workspace:*
         version: link:../tsconfig
+
+  packages/event-bus:
+    dependencies:
+      '@whk/db':
+        specifier: workspace:*
+        version: link:../db
+    devDependencies:
+      '@whk/tsconfig':
+        specifier: workspace:*
+        version: link:../tsconfig
+      typescript:
+        specifier: ^5.7.2
+        version: 5.9.3
 
   packages/observability:
     dependencies:

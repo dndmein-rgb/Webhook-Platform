@@ -10,11 +10,11 @@ export function createProjectsRouter(o: {
 
   router.use(o.authenticate);
 
-  router.post("/", o.controller.create);
-  router.get("/", o.controller.list);
-  router.get("/:projectId", o.requireOwner, o.controller.get);
-  router.patch("/:projectId", o.requireOwner, o.controller.rename);
-  router.delete("/:projectId", o.requireOwner, o.controller.remove);
+  router.post("/", o.authenticate, o.controller.create);
+  router.get("/", o.authenticate, o.controller.list);
+  router.get("/:projectId", o.authenticate, o.requireOwner, o.controller.get);
+  router.patch("/:projectId", o.authenticate, o.requireOwner, o.controller.rename);
+  router.delete("/:projectId", o.authenticate, o.requireOwner, o.controller.remove);
 
   return router;
 }

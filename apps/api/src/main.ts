@@ -18,6 +18,9 @@ import { parseKeyRing } from "./lib/secret-crypto.js";
 import { systemResolver } from "./modules/endpoints/endpoint-address.js";
 import { EndpointsRepository } from "./modules/endpoints/endpoints.repository.js";
 import { EndpointsService } from "./modules/endpoints/endpoints.service.js";
+import { PostgresOutboxBus } from "@whk/event-bus";
+import { EventsService } from "./modules/events/events.service.js";
+import { EventsRepository } from "./modules/events/events.repository.js";
 
 async function main(): Promise<void> {
   // Fail fast: an invalid env stops startup before any connection is opened.
@@ -76,6 +79,8 @@ async function main(): Promise<void> {
 
   const apiKeys = new ApiKeysService(new ApiKeysRepository(prisma), audit, redis, logger);
 
+  const events = new EventsService(new EventsRepository(prisma), new PostgresOutboxBus(), audit);
+
   const app = createApp({
     env,
     logger,
@@ -86,6 +91,7 @@ async function main(): Promise<void> {
     projects,
     apiKeys,
     endpoints,
+    events,
   });
   const server = app.listen(env.PORT, () => {
     logger.info({ port: env.PORT, env: env.NODE_ENV }, "api listening");
