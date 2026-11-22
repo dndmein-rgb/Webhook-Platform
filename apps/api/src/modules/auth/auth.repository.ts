@@ -1,4 +1,4 @@
-import { isUniqueViolation, type DbClient, type RefreshToken, type User } from "@whk/db";
+import { isUniqueViolation, type DbClient, type RefreshToken, type User, withTx } from "@whk/db";
 
 export class AuthRepository {
   constructor(private readonly db: DbClient) {}
@@ -39,7 +39,7 @@ export class AuthRepository {
     old: Pick<RefreshToken, "id" | "userId" | "familyId">,
     next: { tokenHash: string; expiresAt: Date },
   ): Promise<boolean> {
-    return this.db.$transaction(async (tx) => {
+    return withTx(this.db, async (tx) => {
       const { count } = await tx.refreshToken.updateMany({
         where: { id: old.id, rotatedAt: null, revokedAt: null, expiresAt: { gt: new Date() } },
         data: { rotatedAt: new Date() },

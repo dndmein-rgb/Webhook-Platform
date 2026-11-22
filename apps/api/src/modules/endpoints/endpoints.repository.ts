@@ -1,4 +1,4 @@
-import type { DbClient, Endpoint, EndpointStatus } from "@whk/db";
+import { withTx, type DbClient, type Endpoint, type EndpointStatus } from "@whk/db";
 
 export interface NewEndpoint {
   id: string;
@@ -21,7 +21,7 @@ export class EndpointsRepository {
   constructor(private readonly db: DbClient) {}
 
   createWithSecret(e: NewEndpoint, ciphertext: string): Promise<Endpoint> {
-    return this.db.$transaction(async (tx) => {
+    return withTx(this.db, async (tx) => {
       const endpoint = await tx.endpoint.create({ data: e });
       await tx.endpointSecret.create({
         data: { endpointId: endpoint.id, version: 1, ciphertext },
@@ -74,7 +74,7 @@ export class EndpointsRepository {
    * Concurrent rotations collide on the partial unique index, surfacing as P2002.
    */
   rotateSecret(endpointId: string, ciphertext: string, graceEndsAt: Date): Promise<number> {
-    return this.db.$transaction(async (tx) => {
+    return withTx(this.db, async (tx) => {
       await tx.endpointSecret.updateMany({
         where: { endpointId, expiresAt: null },
         data: { expiresAt: graceEndsAt },
