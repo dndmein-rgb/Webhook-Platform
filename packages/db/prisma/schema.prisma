@@ -56,6 +56,7 @@ model Project {
   owner   User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   apiKeys ApiKey[]
   endpoints  Endpoint[]
+  events      Event[]
 
   @@index([ownerId, createdAt])
   @@map("projects")
@@ -111,6 +112,7 @@ model Endpoint {
 
   project Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
   secrets EndpointSecret[]
+  deliveries Delivery[]
 
   @@index([projectId, createdAt])
   @@map("endpoints")
@@ -132,4 +134,99 @@ model EndpointSecret {
   @@unique([endpointId, version])
   @@index([endpointId, expiresAt])
   @@map("endpoint_secrets")
+}
+
+model Event{
+  id              String         @id@default(cuid())
+  projectId         String
+  type               String
+  payload             Json
+  payloadHash    String   @map("payload_hash")
+  idempotencyKey String   @map("idempotency_key")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  project    Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  deliveries Delivery[]
+  outbox     OutboxMessage[]
+
+  @@unique([projectId, idempotencyKey])
+  @@index([projectId, createdAt])
+  @@map("events")
+}
+
+model OutboxMessage {
+  id           String    @id @default(cuid())
+  eventId      String    @map("event_id")
+  topic        String
+  key          String
+  payload      Json
+  traceContext Json?     @map("trace_context")
+  attempts     Int       @default(0)
+  lastError    String?   @map("last_error")
+  status       OutboxStatus @default(pending)
+  createdAt    DateTime  @default(now()) @map("created_at")
+  publishedAt  DateTime? @map("published_at")
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+  @@map("outbox_messages")
+}
+
+enum OutboxStatus {
+  pending
+  published
+  failed
+
+  @@map("outbox_status")
+}
+
+enum DeliveryStatus {
+  pending
+  in_flight
+  succeeded
+  dead
+
+  @@map("delivery_status")
+}
+
+model Delivery {
+  id            String         @id @default(cuid())
+  eventId       String         @map("event_id")
+  endpointId    String         @map("endpoint_id")
+  replayOfId    String?        @map("replay_of_id")
+  dedupeKey     String         @unique @map("dedupe_key")
+  status        DeliveryStatus @default(pending)
+  attemptCount  Int            @default(0) @map("attempt_count")
+  nextAttemptAt DateTime       @default(now()) @map("next_attempt_at")
+  lockedUntil   DateTime?      @map("locked_until")
+  deadReason    String?        @map("dead_reason")
+  deadAt        DateTime?      @map("dead_at")
+  createdAt     DateTime       @default(now()) @map("created_at")
+  updatedAt     DateTime       @updatedAt @map("updated_at")
+
+  event    Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  endpoint Endpoint @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+
+  attempts DeliveryAttempt[]
+
+  @@index([status, nextAttemptAt])
+  @@index([endpointId, createdAt])
+  @@map("deliveries")
+}
+
+model DeliveryAttempt {
+  id          String   @id @default(cuid())
+  deliveryId  String   @map("delivery_id")
+  attemptNo   Int      @map("attempt_no")
+  statusCode  Int?     @map("status_code")
+  latencyMs   Int?     @map("latency_ms")
+  responseBody String? @map("response_body")
+  errorType   String?  @map("error_type")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  delivery Delivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+
+  @@unique([deliveryId, attemptNo])
+  @@map("delivery_attempts")
 }
