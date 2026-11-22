@@ -6,8 +6,6 @@ Directory structure:
     ├── package.json
     ├── pnpm-lock.yaml
     ├── pnpm-workspace.yaml
-    ├── private.pem
-    ├── public.pem
     ├── resolution.txt
     ├── turbo.json
     ├── .dependency-cruiser.cjs
@@ -30,8 +28,10 @@ Directory structure:
     │   │   │   ├── config/
     │   │   │   │   └── env.ts
     │   │   │   ├── lib/
+    │   │   │   │   ├── async.ts
     │   │   │   │   ├── errors.ts
-    │   │   │   │   └── request.ts
+    │   │   │   │   ├── request.ts
+    │   │   │   │   └── secret-crypto.ts
     │   │   │   ├── middleware/
     │   │   │   │   ├── authenticate-api-key.ts
     │   │   │   │   ├── authenticate-user.ts
@@ -60,6 +60,13 @@ Directory structure:
     │   │   │   │   │   ├── lockout.ts
     │   │   │   │   │   ├── password.ts
     │   │   │   │   │   └── tokens.ts
+    │   │   │   │   ├── endpoints/
+    │   │   │   │   │   ├── endpoint-address.ts
+    │   │   │   │   │   ├── endpoints.controller.ts
+    │   │   │   │   │   ├── endpoints.repository.ts
+    │   │   │   │   │   ├── endpoints.routes.ts
+    │   │   │   │   │   ├── endpoints.schemas.ts
+    │   │   │   │   │   └── endpoints.service.ts
     │   │   │   │   ├── health/
     │   │   │   │   │   ├── health.controller.ts
     │   │   │   │   │   ├── health.routes.ts
@@ -77,8 +84,12 @@ Directory structure:
     │   │       │   └── .gitkeep
     │   │       └── unit/
     │   │           ├── app.test.ts
+    │   │           ├── endpoint-address.test.ts
+    │   │           ├── endpoints.test.ts
     │   │           ├── env.test.ts
-    │   │           └── health.service.test.ts
+    │   │           ├── health.service.test.ts
+    │   │           ├── secret-crypto.test.ts
+    │   │           └── tokens.test.ts
     │   ├── mock-receiver/
     │   │   ├── Dockerfile
     │   │   ├── package.json
@@ -134,10 +145,14 @@ Directory structure:
     │   │   ├── vitest.config.ts
     │   │   ├── src/
     │   │   │   ├── assert-never.ts
-    │   │   │   └── index.ts
+    │   │   │   ├── endpoint-url.ts
+    │   │   │   ├── index.ts
+    │   │   │   └── ssrf-rules.ts
     │   │   └── test/
     │   │       └── unit/
-    │   │           └── assert-never.test.ts
+    │   │           ├── assert-never.test.ts
+    │   │           ├── endpoint-url.test.ts
+    │   │           └── ssrf-rules.test.ts
     │   ├── eslint-config/
     │   │   ├── index.d.ts
     │   │   ├── index.js
@@ -341,6 +356,9 @@ importers:
       '@whk/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@whk/domain':
+        specifier: workspace:*
+        version: link:../../packages/domain
       '@whk/observability':
         specifier: workspace:*
         version: link:../../packages/observability
@@ -6885,24 +6903,6 @@ packages:
 
 
 ================================================
-FILE: private.pem
-================================================
------BEGIN PRIVATE KEY-----
-MC4CAQAwBQYDK2VwBCIEINkdxiA4qrh3iJ2P8q0+PS8XJFgY02TR/XHdoHG3zUrZ
------END PRIVATE KEY-----
-
-
-
-================================================
-FILE: public.pem
-================================================
------BEGIN PUBLIC KEY-----
-MCowBQYDK2VwAyEA6plcEo6yVyWZLLpTJ8QGrUfNK8++4eTX1GeFbf+Z9Lk=
------END PUBLIC KEY-----
-
-
-
-================================================
 FILE: resolution.txt
 ================================================
 [Binary file]
@@ -6914,15 +6914,26 @@ FILE: turbo.json
 {
   "$schema": "https://turbo.build/schema.json",
   "tasks": {
-    "build": { "dependsOn": ["^build"], "outputs": ["dist/**"] },
-    "typecheck": {},
-    "test": { "outputs": ["coverage/**"] },
-    "test:integration": { "cache": false }
-  },
-"generate": { "inputs": ["prisma/schema.prisma", "prisma.config.ts"], "outputs": ["src/generated/**"] },
-"typecheck": { "dependsOn": ["^generate"] },
-"test": { "dependsOn": ["^generate"] },
-"build": { "dependsOn": ["^build", "^generate"] }
+    "generate": {
+      "inputs": ["prisma/schema.prisma", "prisma.config.ts"],
+      "outputs": ["src/generated/**"]
+    },
+    "build": {
+      "dependsOn": ["^build", "^generate"],
+      "outputs": ["dist/**"]
+    },
+    "typecheck": {
+      "dependsOn": ["^generate"]
+    },
+    "test": {
+      "dependsOn": ["^generate"],
+      "outputs": ["coverage/**"]
+    },
+    "test:integration": {
+      "dependsOn": ["^generate"],
+      "cache": false
+    }
+  }
 }
 
 
@@ -7045,6 +7056,13 @@ CORS_ORIGINS=http://localhost:3000
 # Number of reverse-proxy hops in front of the API. Never set blindly to a high value.
 TRUST_PROXY_HOPS=0
 
+SECRET_ENCRYPTION_KEYS=1:<base64-32-bytes>
+SECRET_ENCRYPTION_ACTIVE_KEY_ID=1
+SECRET_ROTATION_GRACE_HOURS=24
+# Dev only. Refused at startup when NODE_ENV=production.
+ENDPOINT_ALLOW_HTTP=true
+ENDPOINT_ALLOW_PRIVATE_NETWORKS=true
+
 
 ================================================
 FILE: .nvmrc
@@ -7115,6 +7133,7 @@ FILE: apps/api/package.json
     "@node-rs/argon2": "^2.0.2",
     "@whk/db": "workspace:*",
     "@whk/observability": "workspace:*",
+    "@whk/domain": "workspace:*",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
     "express": "^5.1.0",
@@ -7135,6 +7154,7 @@ FILE: apps/api/package.json
     "vitest": "^2.1.8"
   }
 }
+
 
 
 ================================================
@@ -7180,10 +7200,15 @@ export default defineConfig({
 ================================================
 FILE: apps/api/vitest.integration.config.ts
 ================================================
+// apps/api/vitest.integration.config.ts
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
-  test: { include: ["test/unit/**/*.test.ts"] },
+  test: {
+    include: ["test/integration/**/*.test.ts"],
+    testTimeout: 20_000,
+    fileParallelism: false, // shared database
+  },
 });
 
 
@@ -7191,7 +7216,6 @@ export default defineConfig({
 ================================================
 FILE: apps/api/src/app.ts
 ================================================
-
 import cookieParser from "cookie-parser";
 import cors from "cors";
 import express, { type Express } from "express";
@@ -7227,6 +7251,9 @@ import { createHealthService } from "./modules/health/health.service.js";
 import { createProjectsController } from "./modules/projects/projects.controller.js";
 import { createProjectsRouter } from "./modules/projects/projects.routes.js";
 import type { ProjectsService } from "./modules/projects/projects.service.js";
+import type { EndpointsService } from "./modules/endpoints/endpoints.service.js";
+import { createEndpointsController } from "./modules/endpoints/endpoints.controller.js";
+import { createEndpointsRouter } from "./modules/endpoints/endpoints.routes.js";
 
 export interface AppDeps {
   env: Env;
@@ -7237,6 +7264,7 @@ export interface AppDeps {
   auth: AuthService;
   projects: ProjectsService;
   apiKeys: ApiKeysService;
+  endpoints: EndpointsService;
 }
 
 export function createApp(d: AppDeps): Express {
@@ -7335,6 +7363,11 @@ export function createApp(d: AppDeps): Express {
     createApiKeysRouter(apiKeysController, [authenticate, requireOwner]),
   );
 
+  const endpointsController = createEndpointsController(d.endpoints);
+  app.use(
+    "/v1/projects/:projectId/endpoints",
+    createEndpointsRouter(endpointsController, [authenticate, requireOwner]),
+  );
   // â”€â”€ 404 + Error handler â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
   app.use((_req, _res, next) => {
@@ -7368,6 +7401,10 @@ import { getDummyHash } from "./modules/auth/password.js";
 import { createAccessTokenService } from "./modules/auth/tokens.js";
 import { ProjectsRepository } from "./modules/projects/projects.repository.js";
 import { ProjectsService } from "./modules/projects/projects.service.js";
+import { parseKeyRing } from "./lib/secret-crypto.js";
+import { systemResolver } from "./modules/endpoints/endpoint-address.js";
+import { EndpointsRepository } from "./modules/endpoints/endpoints.repository.js";
+import { EndpointsService } from "./modules/endpoints/endpoints.service.js";
 
 async function main(): Promise<void> {
   // Fail fast: an invalid env stops startup before any connection is opened.
@@ -7401,6 +7438,18 @@ async function main(): Promise<void> {
   // Wiring: each service gets its dependencies explicitly. No globals, no singletons.
   const audit = new AuditService(new AuditRepository(prisma));
 
+  const endpoints = new EndpointsService({
+    repo: new EndpointsRepository(prisma),
+    audit,
+    keyRing: parseKeyRing(env.SECRET_ENCRYPTION_KEYS, env.SECRET_ENCRYPTION_ACTIVE_KEY_ID),
+    resolve: systemResolver,
+    options: {
+      allowHttp: env.ENDPOINT_ALLOW_HTTP,
+      allowPrivateNetworks: env.ENDPOINT_ALLOW_PRIVATE_NETWORKS,
+      graceHours: env.SECRET_ROTATION_GRACE_HOURS,
+    },
+  });
+
   const auth = new AuthService({
     repo: new AuthRepository(prisma),
     lockout: new LoginLockout(redis),
@@ -7414,8 +7463,17 @@ async function main(): Promise<void> {
 
   const apiKeys = new ApiKeysService(new ApiKeysRepository(prisma), audit, redis, logger);
 
-  const app = createApp({ env, logger, prisma, redis, accessTokens, auth, projects, apiKeys });
-
+  const app = createApp({
+    env,
+    logger,
+    prisma,
+    redis,
+    accessTokens,
+    auth,
+    projects,
+    apiKeys,
+    endpoints,
+  });
   const server = app.listen(env.PORT, () => {
     logger.info({ port: env.PORT, env: env.NODE_ENV }, "api listening");
   });
@@ -7487,20 +7545,71 @@ main().catch((err: unknown) => {
 FILE: apps/api/src/config/env.ts
 ================================================
 import { z } from "zod";
+import { parseKeyRing } from "../lib/secret-crypto.js";
 
-const schema = z.object({
-  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
-  PORT: z.coerce.number().int().min(1).max(65535).default(3000),
-  LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
-  DATABASE_URL: z.url(),
-  REDIS_URL: z.url(),
-  SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().positive().default(10_000),
-  JWT_KID: z.string().min(1),
-  JWT_PRIVATE_KEY_PEM: z.string().min(1).transform((v) => v.replaceAll("\\n", "\n")),
-  JWT_PUBLIC_KEY_PEM: z.string().min(1).transform((v) => v.replaceAll("\\n", "\n")),
-  CORS_ORIGINS: z.string().default("").transform((v) => v.split(",").map((s) => s.trim()).filter(Boolean)),
-  TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(0),
-});
+const booleanFlag = z
+  .enum(["true", "false"])
+  .default("false")
+  .transform((v) => v === "true");
+
+const schema = z
+  .object({
+    NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+    PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+    LOG_LEVEL: z
+      .enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"])
+      .default("info"),
+    DATABASE_URL: z.url(),
+    REDIS_URL: z.url(),
+    SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().positive().default(10_000),
+    JWT_KID: z.string().min(1),
+    JWT_PRIVATE_KEY_PEM: z
+      .string()
+      .min(1)
+      .transform((v) => v.replaceAll("\\n", "\n")),
+    JWT_PUBLIC_KEY_PEM: z
+      .string()
+      .min(1)
+      .transform((v) => v.replaceAll("\\n", "\n")),
+    CORS_ORIGINS: z
+      .string()
+      .default("")
+      .transform((v) =>
+        v
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean),
+      ),
+    TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(0),
+
+    SECRET_ENCRYPTION_KEYS: z.string().min(1),
+    SECRET_ENCRYPTION_ACTIVE_KEY_ID: z.coerce.number().int().positive(),
+    SECRET_ROTATION_GRACE_HOURS: z.coerce.number().int().min(0).max(168).default(24),
+    ENDPOINT_ALLOW_HTTP: booleanFlag,
+    ENDPOINT_ALLOW_PRIVATE_NETWORKS: booleanFlag,
+  })
+  .superRefine((env, ctx) => {
+    if (
+      env.NODE_ENV === "production" &&
+      (env.ENDPOINT_ALLOW_HTTP || env.ENDPOINT_ALLOW_PRIVATE_NETWORKS)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["NODE_ENV"],
+        message:
+          "ENDPOINT_ALLOW_HTTP and ENDPOINT_ALLOW_PRIVATE_NETWORKS must be false in production",
+      });
+    }
+    try {
+      parseKeyRing(env.SECRET_ENCRYPTION_KEYS, env.SECRET_ENCRYPTION_ACTIVE_KEY_ID);
+    } catch (err) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["SECRET_ENCRYPTION_KEYS"],
+        message: err instanceof Error ? err.message : "invalid keyring",
+      });
+    }
+  });
 
 export type Env = z.infer<typeof schema>;
 
@@ -7512,6 +7621,29 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     throw new Error(`Invalid environment:\n${lines.join("\n")}`);
   }
   return result.data;
+}
+
+
+
+================================================
+FILE: apps/api/src/lib/async.ts
+================================================
+export async function withTimeout<T>(
+  work: Promise<T>,
+  ms: number,
+  onTimeout: () => Error,
+): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(onTimeout());
+    }, ms);
+  });
+  try {
+    return await Promise.race([work, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 
@@ -7629,11 +7761,110 @@ export function requireApiKey(req: Request): NonNullable<Request["apiKey"]> {
 export function parse<T>(schema: ZodType<T>, data: unknown): T {
   const result = schema.safeParse(data);
   if (!result.success) {
-    const msg = result.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; ");
+    const msg = result.error.issues
+      .map((i) => `${i.path.join(".") || "body"}: ${i.message}`)
+      .join("; ");
     throw new AppError(400, "validation_error", msg);
   }
   return result.data;
 }
+
+
+
+================================================
+FILE: apps/api/src/lib/secret-crypto.ts
+================================================
+import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+
+/**
+ * AES-256-GCM envelope with versioned keys.
+ * Wire format: v1:<keyId>:<iv>:<tag>:<ciphertext>   (all parts base64url)
+ * The AAD binds a ciphertext to its owner, so a row copied to another endpoint fails to decrypt.
+ * Production upgrade path: replace the keyring with KMS envelope encryption; the format stays.
+ */
+
+const ALGORITHM = "aes-256-gcm";
+const IV_BYTES = 12;
+const TAG_BYTES = 16;
+const KEY_BYTES = 32;
+
+export interface KeyRing {
+  readonly activeKeyId: number;
+  readonly keys: ReadonlyMap<number, Buffer>;
+}
+
+/** Spec format: "1:<base64 key>,2:<base64 key>" */
+export function parseKeyRing(spec: string, activeKeyId: number): KeyRing {
+  const keys = new Map<number, Buffer>();
+  for (const entry of spec
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0)) {
+    const sep = entry.indexOf(":");
+    if (sep < 1) throw new Error("SECRET_ENCRYPTION_KEYS entries must look like <id>:<base64>");
+    const id = Number(entry.slice(0, sep));
+    if (!Number.isInteger(id) || id < 1) throw new Error(`Invalid key id "${entry.slice(0, sep)}"`);
+    if (keys.has(id)) {
+      throw new Error(`Duplicate key id ${String(id)}`);
+    }
+
+    const key = Buffer.from(entry.slice(sep + 1), "base64");
+
+    if (key.length !== KEY_BYTES) {
+      throw new Error(`Key ${String(id)} must decode to ${String(KEY_BYTES)} bytes`);
+    }
+
+    keys.set(id, key);
+  }
+  if (!keys.has(activeKeyId)) {
+    throw new Error("SECRET_ENCRYPTION_ACTIVE_KEY_ID is not present in SECRET_ENCRYPTION_KEYS");
+  }
+  return { activeKeyId, keys };
+}
+
+export function encryptSecret(ring: KeyRing, plaintext: string, aad: string): string {
+  const key = ring.keys.get(ring.activeKeyId);
+  if (!key) throw new Error("Active encryption key missing");
+
+  const iv = randomBytes(IV_BYTES);
+  const cipher = createCipheriv(ALGORITHM, key, iv, { authTagLength: TAG_BYTES });
+  cipher.setAAD(Buffer.from(aad, "utf8"));
+  const ciphertext = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+
+  return [
+    "v1",
+    String(ring.activeKeyId),
+    iv.toString("base64url"),
+    tag.toString("base64url"),
+    ciphertext.toString("base64url"),
+  ].join(":");
+}
+
+export function decryptSecret(ring: KeyRing, token: string, aad: string): string {
+  const parts = token.split(":");
+  if (parts.length !== 5 || parts[0] !== "v1") throw new Error("Malformed secret envelope");
+  const [, keyIdStr, ivB64, tagB64, ctB64] = parts as [string, string, string, string, string];
+
+  const key = ring.keys.get(Number(keyIdStr));
+  if (!key) throw new Error(`Unknown encryption key id ${keyIdStr}`);
+
+  const decipher = createDecipheriv(ALGORITHM, key, Buffer.from(ivB64, "base64url"), {
+    authTagLength: TAG_BYTES,
+  });
+  decipher.setAAD(Buffer.from(aad, "utf8"));
+  decipher.setAuthTag(Buffer.from(tagB64, "base64url"));
+  return Buffer.concat([
+    decipher.update(Buffer.from(ctB64, "base64url")),
+    decipher.final(),
+  ]).toString("utf8");
+}
+
+/** Standard Webhooks style: whsec_ + 32 random bytes. Shown once, never stored in plaintext. */
+export function generateSigningSecret(): string {
+  return `whsec_${randomBytes(32).toString("base64")}`;
+}
+
 
 
 ================================================
@@ -7652,6 +7883,7 @@ export function authenticateApiKey(service: ApiKeysService): RequestHandler {
     next();
   };
 }
+
 
 
 ================================================
@@ -7674,6 +7906,7 @@ export function authenticateUser(tokens: AccessTokenService): RequestHandler {
     next();
   };
 }
+
 
 
 ================================================
@@ -7706,6 +7939,7 @@ export function requireProjectOwner(projects: ProjectsService): RequestHandler {
     next();
   };
 }
+
 
 
 ================================================
@@ -7747,10 +7981,10 @@ export function createErrorHandler(logger: Logger): ErrorRequestHandler {
 }
 
 
+
 ================================================
 FILE: apps/api/src/middleware/rate-limit.ts
 ================================================
-
 import type { Request, RequestHandler } from "express";
 import type { Redis } from "ioredis";
 import type { Logger } from "@whk/observability";
@@ -7800,33 +8034,21 @@ export function createRateLimiter(redis: Redis, logger: Logger) {
         }
 
         res.setHeader("RateLimit-Limit", String(options.limit));
-        res.setHeader(
-          "RateLimit-Remaining",
-          String(Math.max(0, options.limit - count)),
-        );
+        res.setHeader("RateLimit-Remaining", String(Math.max(0, options.limit - count)));
 
         if (count > options.limit) {
           const retryAfter = Math.max(ttl, 1);
 
           res.setHeader("Retry-After", String(retryAfter));
 
-          next(
-            new AppError(
-              429,
-              "rate_limited",
-              "Too many requests",
-            ),
-          );
+          next(new AppError(429, "rate_limited", "Too many requests"));
 
           return;
         }
 
         next();
       } catch (err) {
-        logger.warn(
-          { err, limiter: options.name },
-          "Rate limiter unavailable, failing open",
-        );
+        logger.warn({ err, limiter: options.name }, "Rate limiter unavailable, failing open");
 
         // Fail open: allow the request if Redis is unavailable.
         next();
@@ -7877,7 +8099,6 @@ export function requestContext(logger: Logger): RequestHandler {
 ================================================
 FILE: apps/api/src/modules/api-keys/api-key-format.ts
 ================================================
-
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 
 const HEAD = "whk_live_";
@@ -7907,6 +8128,7 @@ export function verifySecret(storedHashHex: string, presentedSecret: string): bo
   const presented = sha256(presentedSecret);
   return stored.length === presented.length && timingSafeEqual(stored, presented);
 }
+
 
 
 ================================================
@@ -7959,18 +8181,14 @@ export function createApiKeysController(service: ApiKeysService) {
 
     revoke: async (req: Request, res: Response) => {
       const { keyId } = parse(apiKeyParamsSchema, req.params);
-      await service.revoke(
-        requireProject(req).id,
-        keyId,
-        requireUserId(req),
-        meta(req),
-      );
+      await service.revoke(requireProject(req).id, keyId, requireUserId(req), meta(req));
       res.status(204).end();
     },
   };
 }
 
 export type ApiKeysController = ReturnType<typeof createApiKeysController>;
+
 
 
 ================================================
@@ -7983,8 +8201,12 @@ export class ApiKeysRepository {
 
   /** null = prefix collision (8 hex chars = 32 bits), caller regenerates. */
   async create(data: {
-    projectId: string; name: string; prefix: string; secretHash: string;
-    scopes: string[]; expiresAt: Date | null;
+    projectId: string;
+    name: string;
+    prefix: string;
+    secretHash: string;
+    scopes: string[];
+    expiresAt: Date | null;
   }): Promise<ApiKey | null> {
     try {
       return await this.db.apiKey.create({ data });
@@ -8017,6 +8239,7 @@ export class ApiKeysRepository {
 }
 
 
+
 ================================================
 FILE: apps/api/src/modules/api-keys/api-keys.routes.ts
 ================================================
@@ -8042,6 +8265,7 @@ export function createApiKeysRouter(
 }
 
 
+
 ================================================
 FILE: apps/api/src/modules/api-keys/api-keys.schemas.ts
 ================================================
@@ -8052,7 +8276,10 @@ export type ApiKeyScope = (typeof API_KEY_SCOPES)[number];
 
 export const createApiKeyBodySchema = z.object({
   name: z.string().trim().min(1).max(100),
-  scopes: z.array(z.enum(API_KEY_SCOPES)).min(1).transform((s) => [...new Set(s)]),
+  scopes: z
+    .array(z.enum(API_KEY_SCOPES))
+    .min(1)
+    .transform((s) => [...new Set(s)]),
   expiresAt: z.iso
     .datetime()
     .transform((s) => new Date(s))
@@ -8061,6 +8288,7 @@ export const createApiKeyBodySchema = z.object({
 });
 
 export const apiKeyParamsSchema = z.object({ keyId: z.string().min(1).max(64) });
+
 
 
 ================================================
@@ -8099,13 +8327,23 @@ export class ApiKeysService {
     for (let attempt = 0; attempt < 3; attempt++) {
       const g = generateApiKey();
       const key = await this.repo.create({
-        projectId, name: input.name, prefix: g.prefix, secretHash: g.secretHash,
-        scopes: input.scopes, expiresAt: input.expiresAt,
+        projectId,
+        name: input.name,
+        prefix: g.prefix,
+        secretHash: g.secretHash,
+        scopes: input.scopes,
+        expiresAt: input.expiresAt,
       });
       if (key) {
         await this.audit.record({
-          actorType: "user", actorId, projectId, action: "api_key.create",
-          resource: "api_key", resourceId: key.id, meta: { scopes: input.scopes }, ...meta,
+          actorType: "user",
+          actorId,
+          projectId,
+          action: "api_key.create",
+          resource: "api_key",
+          resourceId: key.id,
+          meta: { scopes: input.scopes },
+          ...meta,
         });
         return { key, fullKey: g.full }; // the only time the full key exists
       }
@@ -8117,12 +8355,22 @@ export class ApiKeysService {
     return this.repo.listByProject(projectId);
   }
 
-  async revoke(projectId: string, keyId: string, actorId: string, meta: RequestMeta): Promise<void> {
+  async revoke(
+    projectId: string,
+    keyId: string,
+    actorId: string,
+    meta: RequestMeta,
+  ): Promise<void> {
     const key = await this.repo.revoke(projectId, keyId);
     if (!key) throw new AppError(404, "api_key_not_found", "API key not found");
     await this.audit.record({
-      actorType: "user", actorId, projectId, action: "api_key.revoke",
-      resource: "api_key", resourceId: keyId, ...meta,
+      actorType: "user",
+      actorId,
+      projectId,
+      action: "api_key.revoke",
+      resource: "api_key",
+      resourceId: keyId,
+      ...meta,
     });
   }
 
@@ -8148,6 +8396,7 @@ export class ApiKeysService {
     }
   }
 }
+
 
 
 ================================================
@@ -8189,6 +8438,7 @@ export class AuditRepository {
 }
 
 
+
 ================================================
 FILE: apps/api/src/modules/audit/audit.service.ts
 ================================================
@@ -8202,6 +8452,7 @@ export class AuditService {
     return this.repo.insert(entry);
   }
 }
+
 
 
 ================================================
@@ -8287,10 +8538,10 @@ export function createAuthController(o: AuthControllerOptions) {
 export type AuthController = ReturnType<typeof createAuthController>;
 
 
+
 ================================================
 FILE: apps/api/src/modules/auth/auth.rate-limits.ts
 ================================================
-
 import type { RateLimitOptions } from "../../middleware/rate-limit.js";
 
 export const AUTH_RATE_LIMITS = {
@@ -8316,7 +8567,7 @@ export const AUTH_RATE_LIMITS = {
 ================================================
 FILE: apps/api/src/modules/auth/auth.repository.ts
 ================================================
-import { isUniqueViolation, type DbClient, type RefreshToken, type User } from "@whk/db";
+import { isUniqueViolation, type DbClient, type RefreshToken, type User, withTx } from "@whk/db";
 
 export class AuthRepository {
   constructor(private readonly db: DbClient) {}
@@ -8357,7 +8608,7 @@ export class AuthRepository {
     old: Pick<RefreshToken, "id" | "userId" | "familyId">,
     next: { tokenHash: string; expiresAt: Date },
   ): Promise<boolean> {
-    return this.db.$transaction(async (tx) => {
+    return withTx(this.db, async (tx) => {
       const { count } = await tx.refreshToken.updateMany({
         where: { id: old.id, rotatedAt: null, revokedAt: null, expiresAt: { gt: new Date() } },
         data: { rotatedAt: new Date() },
@@ -8388,10 +8639,10 @@ export class AuthRepository {
 }
 
 
+
 ================================================
 FILE: apps/api/src/modules/auth/auth.routes.ts
 ================================================
-
 import { Router, type RequestHandler } from "express";
 import type { AuthController } from "./auth.controller.js";
 
@@ -8413,31 +8664,15 @@ export function createAuthRouter(o: AuthRouterOptions): Router {
     next();
   });
 
-  router.post(
-    "/register",
-    o.limits.register,
-    o.controller.register,
-  );
+  router.post("/register", o.limits.register, o.controller.register);
 
-  router.post(
-    "/login",
-    o.limits.login,
-    o.controller.login,
-  );
+  router.post("/login", o.limits.login, o.controller.login);
 
-  router.post(
-    "/refresh",
-    o.limits.refresh,
-    o.controller.refresh,
-  );
+  router.post("/refresh", o.limits.refresh, o.controller.refresh);
 
   router.post("/logout", o.controller.logout);
 
-  router.post(
-    "/logout-all",
-    o.authenticate,
-    o.controller.logoutAll,
-  );
+  router.post("/logout-all", o.authenticate, o.controller.logoutAll);
 
   return router;
 }
@@ -8492,7 +8727,8 @@ export interface AuthServiceDeps {
   getDummyHash: () => Promise<string>;
 }
 
-const INVALID_REFRESH = () => new AppError(401, "invalid_refresh", "Invalid or expired refresh token");
+const INVALID_REFRESH = () =>
+  new AppError(401, "invalid_refresh", "Invalid or expired refresh token");
 
 export class AuthService {
   constructor(private readonly d: AuthServiceDeps) {}
@@ -8502,7 +8738,12 @@ export class AuthService {
     const passwordHash = await hashPassword(body.password);
     const user = await this.d.repo.createUser({ email: body.email, passwordHash });
     if (!user) throw new AppError(409, "email_taken", "Unable to create account");
-    await this.d.audit.record({ actorType: "user", actorId: user.id, action: "auth.register", ...meta });
+    await this.d.audit.record({
+      actorType: "user",
+      actorId: user.id,
+      action: "auth.register",
+      ...meta,
+    });
     return { id: user.id, email: user.email };
   }
 
@@ -8512,7 +8753,10 @@ export class AuthService {
     }
 
     const user = await this.d.repo.findUserByEmail(body.email);
-    const valid = await verifyPassword(user?.passwordHash ?? (await this.d.getDummyHash()), body.password);
+    const valid = await verifyPassword(
+      user?.passwordHash ?? (await this.d.getDummyHash()),
+      body.password,
+    );
 
     if (!user || !valid) {
       await this.d.lockout.recordFailure(body.email, meta.ip);
@@ -8527,7 +8771,12 @@ export class AuthService {
       tokenHash: refresh.hash,
       expiresAt: refreshExpiresAt(),
     });
-    await this.d.audit.record({ actorType: "user", actorId: user.id, action: "auth.login", ...meta });
+    await this.d.audit.record({
+      actorType: "user",
+      actorId: user.id,
+      action: "auth.login",
+      ...meta,
+    });
 
     return {
       accessToken: await this.d.accessTokens.sign(user.id),
@@ -8538,7 +8787,8 @@ export class AuthService {
 
   async refresh(rawToken: string, meta: RequestMeta) {
     const existing = await this.d.repo.findRefreshTokenByHash(hashToken(rawToken));
-    if (!existing || existing.revokedAt || existing.expiresAt <= new Date()) throw INVALID_REFRESH();
+    if (!existing || existing.revokedAt || existing.expiresAt <= new Date())
+      throw INVALID_REFRESH();
     if (existing.rotatedAt) return this.rejectReuse(existing, meta);
 
     const next = newOpaqueToken();
@@ -8561,12 +8811,20 @@ export class AuthService {
 
   async logoutAll(userId: string, meta: RequestMeta): Promise<void> {
     await this.d.repo.revokeAllForUser(userId);
-    await this.d.audit.record({ actorType: "user", actorId: userId, action: "auth.logout_all", ...meta });
+    await this.d.audit.record({
+      actorType: "user",
+      actorId: userId,
+      action: "auth.logout_all",
+      ...meta,
+    });
   }
 
   private async rejectReuse(token: RefreshToken, meta: RequestMeta): Promise<never> {
     const revoked = await this.d.repo.revokeFamily(token.familyId);
-    this.d.logger.warn({ userId: token.userId, familyId: token.familyId, revoked }, "refresh token reuse detected");
+    this.d.logger.warn(
+      { userId: token.userId, familyId: token.familyId, revoked },
+      "refresh token reuse detected",
+    );
     await this.d.audit.record({
       actorType: "user",
       actorId: token.userId,
@@ -8577,6 +8835,7 @@ export class AuthService {
     throw INVALID_REFRESH(); // same response as any other bad token: no oracle
   }
 }
+
 
 
 ================================================
@@ -8660,6 +8919,7 @@ export function getDummyHash(): Promise<string> {
 }
 
 
+
 ================================================
 FILE: apps/api/src/modules/auth/tokens.ts
 ================================================
@@ -8737,6 +8997,578 @@ export function refreshExpiresAt(now: Date = new Date()): Date {
 }
 
 
+
+================================================
+FILE: apps/api/src/modules/endpoints/endpoint-address.ts
+================================================
+import dns from "node:dns/promises";
+import { isIpLiteral, isPublicIp } from "@whk/domain";
+import { withTimeout } from "../../lib/async.js";
+import { AppError } from "../../lib/errors.js";
+
+export type Resolver = (hostname: string) => Promise<readonly string[]>;
+
+export const systemResolver: Resolver = async (hostname) => {
+  const records = await dns.lookup(hostname, { all: true, order: "verbatim" });
+  return records.map((r) => r.address);
+};
+
+export const DNS_TIMEOUT_MS = 3_000;
+
+export function endpointUrlRejected(reason: string): AppError {
+  return new AppError(422, "endpoint_url_rejected", "Endpoint URL is not allowed", {
+    details: { reason },
+  });
+}
+
+/**
+ * Creation-time check only. DNS can change later, so the connect-time check in the
+ * delivery worker (Phase 4) is the authoritative one.
+ */
+export async function assertHostResolvesPublicly(
+  hostname: string,
+  resolve: Resolver,
+  timeoutMs = DNS_TIMEOUT_MS,
+): Promise<void> {
+  if (isIpLiteral(hostname)) return; // already validated by the domain layer
+
+  let addresses: readonly string[];
+  try {
+    addresses = await withTimeout(resolve(hostname), timeoutMs, () => new Error("dns timeout"));
+  } catch {
+    throw endpointUrlRejected("unresolvable_host");
+  }
+
+  if (addresses.length === 0) throw endpointUrlRejected("unresolvable_host");
+  if (!addresses.every((ip) => isPublicIp(ip))) throw endpointUrlRejected("blocked_address");
+}
+
+
+
+================================================
+FILE: apps/api/src/modules/endpoints/endpoints.controller.ts
+================================================
+import type { Request, Response } from "express";
+import type { Endpoint } from "@whk/db";
+import { clientIp, parse, requireProject, requireUserId, userAgentOf } from "../../lib/request.js";
+import {
+  createEndpointBodySchema,
+  endpointParamsSchema,
+  updateEndpointBodySchema,
+} from "./endpoints.schemas.js";
+import type { EndpointsService } from "./endpoints.service.js";
+
+// Never includes secrets. Secrets are returned only by create and rotate.
+const dto = (e: Endpoint) => ({
+  id: e.id,
+  url: e.url,
+  status: e.status,
+  eventTypes: e.eventTypes,
+  timeoutMs: e.timeoutMs,
+  rateLimitPerMin: e.rateLimitPerMin,
+  createdAt: e.createdAt,
+  updatedAt: e.updatedAt,
+});
+
+const meta = (req: Request) => ({ ip: clientIp(req), userAgent: userAgentOf(req) });
+
+export function createEndpointsController(service: EndpointsService) {
+  return {
+    create: async (req: Request, res: Response) => {
+      const body = parse(createEndpointBodySchema, req.body);
+      const result = await service.create(
+        requireProject(req).id,
+        requireUserId(req),
+        body,
+        meta(req),
+      );
+      res.status(201).json({ ...dto(result.endpoint), signingSecret: result.signingSecret });
+    },
+
+    list: async (req: Request, res: Response) => {
+      const endpoints = await service.list(requireProject(req).id);
+      res.json({ data: endpoints.map(dto) });
+    },
+
+    get: async (req: Request, res: Response) => {
+      const { endpointId } = parse(endpointParamsSchema, req.params);
+      const endpoint = await service.get(requireProject(req).id, endpointId);
+      res.json(dto(endpoint));
+    },
+
+    update: async (req: Request, res: Response) => {
+      const { endpointId } = parse(endpointParamsSchema, req.params);
+      const body = parse(updateEndpointBodySchema, req.body);
+      const endpoint = await service.update(
+        requireProject(req).id,
+        endpointId,
+        requireUserId(req),
+        body,
+        meta(req),
+      );
+      res.json(dto(endpoint));
+    },
+
+    pause: async (req: Request, res: Response) => {
+      const { endpointId } = parse(endpointParamsSchema, req.params);
+      const endpoint = await service.pause(
+        requireProject(req).id,
+        endpointId,
+        requireUserId(req),
+        meta(req),
+      );
+      res.json(dto(endpoint));
+    },
+
+    resume: async (req: Request, res: Response) => {
+      const { endpointId } = parse(endpointParamsSchema, req.params);
+      const endpoint = await service.resume(
+        requireProject(req).id,
+        endpointId,
+        requireUserId(req),
+        meta(req),
+      );
+      res.json(dto(endpoint));
+    },
+
+    remove: async (req: Request, res: Response) => {
+      const { endpointId } = parse(endpointParamsSchema, req.params);
+      await service.delete(requireProject(req).id, endpointId, requireUserId(req), meta(req));
+      res.status(204).end();
+    },
+
+    rotateSecret: async (req: Request, res: Response) => {
+      const { endpointId } = parse(endpointParamsSchema, req.params);
+      const rotated = await service.rotateSecret(
+        requireProject(req).id,
+        endpointId,
+        requireUserId(req),
+        meta(req),
+      );
+      res.json({
+        secretVersion: rotated.secretVersion,
+        signingSecret: rotated.signingSecret,
+        previousSecretExpiresAt: rotated.previousSecretExpiresAt,
+      });
+    },
+  };
+}
+
+export type EndpointsController = ReturnType<typeof createEndpointsController>;
+
+
+
+================================================
+FILE: apps/api/src/modules/endpoints/endpoints.repository.ts
+================================================
+import { withTx, type DbClient, type Endpoint, type EndpointStatus } from "@whk/db";
+
+export interface NewEndpoint {
+  id: string;
+  projectId: string;
+  url: string;
+  eventTypes: string[];
+  timeoutMs: number;
+  rateLimitPerMin: number | null;
+}
+
+export interface EndpointUpdate {
+  url?: string;
+  eventTypes?: string[];
+  timeoutMs?: number;
+  rateLimitPerMin?: number | null;
+}
+
+// Every method takes projectId or an id that was already tenant-checked. Tenancy stays in the signature.
+export class EndpointsRepository {
+  constructor(private readonly db: DbClient) {}
+
+  createWithSecret(e: NewEndpoint, ciphertext: string): Promise<Endpoint> {
+    return withTx(this.db, async (tx) => {
+      const endpoint = await tx.endpoint.create({ data: e });
+      await tx.endpointSecret.create({
+        data: { endpointId: endpoint.id, version: 1, ciphertext },
+      });
+      return endpoint;
+    });
+  }
+
+  listByProject(projectId: string): Promise<Endpoint[]> {
+    return this.db.endpoint.findMany({
+      where: { projectId },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: 100, // cursor pagination arrives in Phase 7
+    });
+  }
+
+  findOwned(projectId: string, id: string): Promise<Endpoint | null> {
+    return this.db.endpoint.findFirst({ where: { id, projectId } });
+  }
+
+  async update(projectId: string, id: string, data: EndpointUpdate): Promise<Endpoint | null> {
+    const rows = await this.db.endpoint.updateManyAndReturn({
+      where: { id, projectId },
+      data,
+    });
+    return rows[0] ?? null;
+  }
+
+  /** Compare-and-set: only transitions from an allowed state succeed. Race-safe. */
+  async setStatusIf(
+    projectId: string,
+    id: string,
+    from: readonly EndpointStatus[],
+    to: EndpointStatus,
+  ): Promise<Endpoint | null> {
+    const rows = await this.db.endpoint.updateManyAndReturn({
+      where: { id, projectId, status: { in: [...from] } },
+      data: { status: to },
+    });
+    return rows[0] ?? null;
+  }
+
+  async delete(projectId: string, id: string): Promise<boolean> {
+    const { count } = await this.db.endpoint.deleteMany({ where: { id, projectId } });
+    return count === 1;
+  }
+
+  /**
+   * Retires the current secret into the grace window and inserts the next version.
+   * Concurrent rotations collide on the partial unique index, surfacing as P2002.
+   */
+  rotateSecret(endpointId: string, ciphertext: string, graceEndsAt: Date): Promise<number> {
+    return withTx(this.db, async (tx) => {
+      await tx.endpointSecret.updateMany({
+        where: { endpointId, expiresAt: null },
+        data: { expiresAt: graceEndsAt },
+      });
+      const last = await tx.endpointSecret.findFirst({
+        where: { endpointId },
+        orderBy: { version: "desc" },
+        select: { version: true },
+      });
+      const version = (last?.version ?? 0) + 1;
+      await tx.endpointSecret.create({ data: { endpointId, version, ciphertext } });
+      return version;
+    });
+  }
+}
+
+
+
+================================================
+FILE: apps/api/src/modules/endpoints/endpoints.routes.ts
+================================================
+import { Router, type RequestHandler } from "express";
+import type { EndpointsController } from "./endpoints.controller.js";
+
+export function createEndpointsRouter(
+  controller: EndpointsController,
+  guards: RequestHandler[],
+): Router {
+  const router = Router({ mergeParams: true });
+
+  router.use(...guards, (_req, res, next) => {
+    res.set("Cache-Control", "no-store"); // responses may carry signing secrets
+    next();
+  });
+
+  router.post("/", controller.create);
+  router.get("/", controller.list);
+  router.get("/:endpointId", controller.get);
+  router.patch("/:endpointId", controller.update);
+  router.delete("/:endpointId", controller.remove);
+  router.post("/:endpointId/pause", controller.pause);
+  router.post("/:endpointId/resume", controller.resume);
+  router.post("/:endpointId/secrets/rotate", controller.rotateSecret);
+
+  return router;
+}
+
+
+
+================================================
+FILE: apps/api/src/modules/endpoints/endpoints.schemas.ts
+================================================
+import { z } from "zod";
+
+// "*" for everything, or dotted lowercase segments, optionally ending in ".*".
+const EVENT_TYPE = /^(\*|[a-z0-9_-]+(\.[a-z0-9_-]+)*(\.\*)?)$/;
+
+const eventTypes = z
+  .array(z.string().min(1).max(100).regex(EVENT_TYPE, "invalid event type"))
+  .min(1)
+  .max(50);
+
+export const createEndpointBodySchema = z
+  .object({
+    url: z.string().trim().min(1).max(2048),
+    eventTypes: eventTypes.default(["*"]),
+    timeoutMs: z.number().int().min(1_000).max(30_000).default(10_000),
+    rateLimitPerMin: z.number().int().min(1).max(100_000).nullish(),
+  })
+  .strict();
+
+export const updateEndpointBodySchema = z
+  .object({
+    url: z.string().trim().min(1).max(2048).optional(),
+    eventTypes: eventTypes.optional(),
+    timeoutMs: z.number().int().min(1_000).max(30_000).optional(),
+    rateLimitPerMin: z.number().int().min(1).max(100_000).nullable().optional(),
+  })
+  .strict()
+  .refine((v) => Object.keys(v).length > 0, "no fields to update");
+
+export const endpointParamsSchema = z.object({ endpointId: z.string().min(1).max(64) });
+
+export type CreateEndpointBody = z.infer<typeof createEndpointBodySchema>;
+export type UpdateEndpointBody = z.infer<typeof updateEndpointBodySchema>;
+
+
+
+================================================
+FILE: apps/api/src/modules/endpoints/endpoints.service.ts
+================================================
+import { randomUUID } from "node:crypto";
+import { isUniqueViolation, type Endpoint, type EndpointStatus } from "@whk/db";
+import { checkEndpointUrl } from "@whk/domain";
+import { AppError, ConflictError } from "../../lib/errors.js";
+import { encryptSecret, generateSigningSecret, type KeyRing } from "../../lib/secret-crypto.js";
+import type { AuditService } from "../audit/audit.service.js";
+import type { RequestMeta } from "../auth/auth.service.js";
+import {
+  assertHostResolvesPublicly,
+  endpointUrlRejected,
+  type Resolver,
+} from "./endpoint-address.js";
+import type { EndpointUpdate, EndpointsRepository, NewEndpoint } from "./endpoints.repository.js";
+import type { CreateEndpointBody, UpdateEndpointBody } from "./endpoints.schemas.js";
+
+export interface EndpointsServiceOptions {
+  allowHttp: boolean;
+  allowPrivateNetworks: boolean;
+  graceHours: number;
+}
+
+export interface EndpointsServiceDeps {
+  repo: EndpointsRepository;
+  audit: AuditService;
+  keyRing: KeyRing;
+  resolve: Resolver;
+  options: EndpointsServiceOptions;
+  now?: () => Date;
+}
+
+export interface CreatedEndpoint {
+  endpoint: Endpoint;
+  signingSecret: string;
+}
+
+export interface RotatedSecret {
+  secretVersion: number;
+  signingSecret: string;
+  previousSecretExpiresAt: Date;
+}
+
+const notFound = () => new AppError(404, "endpoint_not_found", "Endpoint not found");
+
+/** Binds ciphertext to its endpoint. A row copied across endpoints will fail to decrypt. */
+const secretAad = (endpointId: string) => `endpoint-secret:${endpointId}`;
+
+export class EndpointsService {
+  private readonly now: () => Date;
+
+  constructor(private readonly d: EndpointsServiceDeps) {
+    this.now = d.now ?? (() => new Date());
+  }
+
+  private async assertUrlAllowed(raw: string): Promise<string> {
+    const { allowHttp, allowPrivateNetworks } = this.d.options;
+    const check = checkEndpointUrl(raw, { allowHttp, allowPrivateNetworks });
+    if (!check.ok) throw endpointUrlRejected(check.reason);
+    if (!allowPrivateNetworks) {
+      await assertHostResolvesPublicly(check.hostname, this.d.resolve);
+    }
+    return check.href;
+  }
+
+  async create(
+    projectId: string,
+    actorId: string,
+    body: CreateEndpointBody,
+    meta: RequestMeta,
+  ): Promise<CreatedEndpoint> {
+    const url = await this.assertUrlAllowed(body.url);
+    const id = randomUUID();
+    const signingSecret = generateSigningSecret();
+
+    const data: NewEndpoint = {
+      id,
+      projectId,
+      url,
+      eventTypes: [...new Set(body.eventTypes)],
+      timeoutMs: body.timeoutMs,
+      rateLimitPerMin: body.rateLimitPerMin ?? null,
+    };
+    const ciphertext = encryptSecret(this.d.keyRing, signingSecret, secretAad(id));
+    const endpoint = await this.d.repo.createWithSecret(data, ciphertext);
+
+    await this.d.audit.record({
+      actorType: "user",
+      actorId,
+      projectId,
+      action: "endpoint.create",
+      resource: "endpoint",
+      resourceId: id,
+      meta: { eventTypes: data.eventTypes },
+      ...meta,
+    });
+    return { endpoint, signingSecret };
+  }
+
+  list(projectId: string): Promise<Endpoint[]> {
+    return this.d.repo.listByProject(projectId);
+  }
+
+  async get(projectId: string, id: string): Promise<Endpoint> {
+    const endpoint = await this.d.repo.findOwned(projectId, id);
+    if (!endpoint) throw notFound();
+    return endpoint;
+  }
+
+  async update(
+    projectId: string,
+    id: string,
+    actorId: string,
+    patch: UpdateEndpointBody,
+    meta: RequestMeta,
+  ): Promise<Endpoint> {
+    await this.get(projectId, id);
+
+    const data: EndpointUpdate = {};
+    if (patch.url !== undefined) data.url = await this.assertUrlAllowed(patch.url);
+    if (patch.eventTypes !== undefined) data.eventTypes = [...new Set(patch.eventTypes)];
+    if (patch.timeoutMs !== undefined) data.timeoutMs = patch.timeoutMs;
+    if (patch.rateLimitPerMin !== undefined) data.rateLimitPerMin = patch.rateLimitPerMin;
+
+    const updated = await this.d.repo.update(projectId, id, data);
+    if (!updated) throw notFound();
+
+    await this.d.audit.record({
+      actorType: "user",
+      actorId,
+      projectId,
+      action: "endpoint.update",
+      resource: "endpoint",
+      resourceId: id,
+      meta: { fields: Object.keys(data) },
+      ...meta,
+    });
+    return updated;
+  }
+
+  pause(projectId: string, id: string, actorId: string, meta: RequestMeta): Promise<Endpoint> {
+    return this.transition(projectId, id, "paused", ["active"], "pause", actorId, meta);
+  }
+
+  resume(projectId: string, id: string, actorId: string, meta: RequestMeta): Promise<Endpoint> {
+    // Resuming a disabled endpoint is a user action: they fixed their server.
+    return this.transition(
+      projectId,
+      id,
+      "active",
+      ["paused", "disabled"],
+      "resume",
+      actorId,
+      meta,
+    );
+  }
+
+  private async transition(
+    projectId: string,
+    id: string,
+    to: EndpointStatus,
+    allowedFrom: EndpointStatus[],
+    action: "pause" | "resume",
+    actorId: string,
+    meta: RequestMeta,
+  ): Promise<Endpoint> {
+    const current = await this.get(projectId, id);
+    if (current.status === to) return current; // idempotent
+
+    if (!allowedFrom.includes(current.status)) {
+      throw new ConflictError(`Cannot ${action} an endpoint that is ${current.status}`);
+    }
+
+    const updated = await this.d.repo.setStatusIf(projectId, id, allowedFrom, to);
+    if (!updated) throw new ConflictError("Endpoint status changed concurrently; retry");
+
+    await this.d.audit.record({
+      actorType: "user",
+      actorId,
+      projectId,
+      action: `endpoint.${action}`,
+      resource: "endpoint",
+      resourceId: id,
+      meta: { from: current.status, to },
+      ...meta,
+    });
+    return updated;
+  }
+
+  async delete(projectId: string, id: string, actorId: string, meta: RequestMeta): Promise<void> {
+    if (!(await this.d.repo.delete(projectId, id))) throw notFound();
+    await this.d.audit.record({
+      actorType: "user",
+      actorId,
+      projectId,
+      action: "endpoint.delete",
+      resource: "endpoint",
+      resourceId: id,
+      ...meta,
+    });
+  }
+
+  async rotateSecret(
+    projectId: string,
+    id: string,
+    actorId: string,
+    meta: RequestMeta,
+  ): Promise<RotatedSecret> {
+    await this.get(projectId, id);
+
+    const signingSecret = generateSigningSecret();
+    const ciphertext = encryptSecret(this.d.keyRing, signingSecret, secretAad(id));
+    const graceEndsAt = new Date(this.now().getTime() + this.d.options.graceHours * 3_600_000);
+
+    let secretVersion: number;
+    try {
+      secretVersion = await this.d.repo.rotateSecret(id, ciphertext, graceEndsAt);
+    } catch (err) {
+      if (isUniqueViolation(err)) {
+        throw new ConflictError("Secret rotation conflicted with another rotation; retry", {
+          cause: err,
+        });
+      }
+      throw err;
+    }
+
+    await this.d.audit.record({
+      actorType: "user",
+      actorId,
+      projectId,
+      action: "endpoint.secret_rotate",
+      resource: "endpoint",
+      resourceId: id,
+      meta: { secretVersion, previousExpiresAt: graceEndsAt.toISOString() },
+      ...meta,
+    });
+    return { secretVersion, signingSecret, previousSecretExpiresAt: graceEndsAt };
+  }
+}
+
+
+
 ================================================
 FILE: apps/api/src/modules/health/health.controller.ts
 ================================================
@@ -8762,6 +9594,7 @@ export function createHealthController(service: HealthService) {
 export type HealthController = ReturnType<typeof createHealthController>;
 
 
+
 ================================================
 FILE: apps/api/src/modules/health/health.routes.ts
 ================================================
@@ -8776,6 +9609,7 @@ export function createHealthRouter(controller: HealthController): Router {
 
   return router;
 }
+
 
 
 ================================================
@@ -8895,6 +9729,7 @@ export function createProjectsController(service: ProjectsService) {
 export type ProjectsController = ReturnType<typeof createProjectsController>;
 
 
+
 ================================================
 FILE: apps/api/src/modules/projects/projects.repository.ts
 ================================================
@@ -8921,7 +9756,10 @@ export class ProjectsRepository {
   }
 
   async rename(id: string, ownerId: string, name: string): Promise<Project | null> {
-    const rows = await this.db.project.updateManyAndReturn({ where: { id, ownerId }, data: { name } });
+    const rows = await this.db.project.updateManyAndReturn({
+      where: { id, ownerId },
+      data: { name },
+    });
     return rows[0] ?? null;
   }
 
@@ -8930,6 +9768,7 @@ export class ProjectsRepository {
     return count === 1;
   }
 }
+
 
 
 ================================================
@@ -8957,6 +9796,7 @@ export function createProjectsRouter(o: {
 }
 
 
+
 ================================================
 FILE: apps/api/src/modules/projects/projects.schemas.ts
 ================================================
@@ -8964,6 +9804,7 @@ import { z } from "zod";
 
 export const projectBodySchema = z.object({ name: z.string().trim().min(1).max(100) });
 export const projectIdParamsSchema = z.object({ projectId: z.string().min(1).max(64) });
+
 
 
 ================================================
@@ -8986,8 +9827,13 @@ export class ProjectsService {
   async create(ownerId: string, name: string, meta: RequestMeta): Promise<Project> {
     const project = await this.repo.create(ownerId, name);
     await this.audit.record({
-      actorType: "user", actorId: ownerId, projectId: project.id,
-      action: "project.create", resource: "project", resourceId: project.id, ...meta,
+      actorType: "user",
+      actorId: ownerId,
+      projectId: project.id,
+      action: "project.create",
+      resource: "project",
+      resourceId: project.id,
+      ...meta,
     });
     return project;
   }
@@ -9006,8 +9852,13 @@ export class ProjectsService {
     const project = await this.repo.rename(id, ownerId, name);
     if (!project) throw notFound();
     await this.audit.record({
-      actorType: "user", actorId: ownerId, projectId: id,
-      action: "project.rename", resource: "project", resourceId: id, ...meta,
+      actorType: "user",
+      actorId: ownerId,
+      projectId: id,
+      action: "project.rename",
+      resource: "project",
+      resourceId: id,
+      ...meta,
     });
     return project;
   }
@@ -9015,11 +9866,17 @@ export class ProjectsService {
   async delete(id: string, ownerId: string, meta: RequestMeta): Promise<void> {
     if (!(await this.repo.delete(id, ownerId))) throw notFound();
     await this.audit.record({
-      actorType: "user", actorId: ownerId, projectId: id,
-      action: "project.delete", resource: "project", resourceId: id, ...meta,
+      actorType: "user",
+      actorId: ownerId,
+      projectId: id,
+      action: "project.delete",
+      resource: "project",
+      resourceId: id,
+      ...meta,
     });
   }
 }
+
 
 
 ================================================
@@ -9049,6 +9906,7 @@ declare global {
 }
 
 export {};
+
 
 
 ================================================
@@ -9105,6 +9963,175 @@ describe("typed errors", () => {
 
 
 ================================================
+FILE: apps/api/test/unit/endpoint-address.test.ts
+================================================
+import { describe, expect, it, vi } from "vitest";
+import { assertHostResolvesPublicly } from "../../src/modules/endpoints/endpoint-address";
+
+const reject = {
+  status: 422,
+  code: "endpoint_url_rejected",
+};
+
+const resolver = (addresses: readonly string[]) => () => Promise.resolve(addresses);
+
+describe("assertHostResolvesPublicly", () => {
+  it("passes when every resolved address is public", async () => {
+    await expect(
+      assertHostResolvesPublicly("hooks.example.com", resolver(["93.184.216.34"])),
+    ).resolves.toBeUndefined();
+  });
+
+  it("rejects a hostname that resolves to a private address", async () => {
+    await expect(
+      assertHostResolvesPublicly("evil.example.com", resolver(["10.0.0.5"])),
+    ).rejects.toMatchObject(reject);
+  });
+
+  it("rejects when any one of several addresses is private", async () => {
+    await expect(
+      assertHostResolvesPublicly("mixed.example.com", resolver(["93.184.216.34", "127.0.0.1"])),
+    ).rejects.toMatchObject(reject);
+  });
+
+  it("rejects an empty DNS answer", async () => {
+    await expect(assertHostResolvesPublicly("nx.example.com", resolver([]))).rejects.toMatchObject(
+      reject,
+    );
+  });
+
+  it("rejects when DNS resolution times out", async () => {
+    const slowResolver = () => {
+      return new Promise<readonly string[]>((resolve) => {
+        setTimeout(() => {
+          resolve([]);
+        }, 100);
+      });
+    };
+
+    await expect(
+      assertHostResolvesPublicly("slow.example.com", slowResolver, 10),
+    ).rejects.toMatchObject(reject);
+  });
+
+  it("skips DNS resolution for public IP literals", async () => {
+    const resolve = vi.fn(resolver(["93.184.216.34"]));
+
+    await expect(assertHostResolvesPublicly("8.8.8.8", resolve)).resolves.toBeUndefined();
+
+    expect(resolve).not.toHaveBeenCalled();
+  });
+});
+
+
+
+================================================
+FILE: apps/api/test/unit/endpoints.test.ts
+================================================
+import { randomBytes } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createPrismaClient, type DbClient } from "@whk/db";
+import { AuditRepository } from "../../src/modules/audit/audit.repository";
+import { AuditService } from "../../src/modules/audit/audit.service";
+import { parseKeyRing } from "../../src/lib/secret-crypto";
+import { EndpointsRepository } from "../../src/modules/endpoints/endpoints.repository";
+import { EndpointsService } from "../../src/modules/endpoints/endpoints.service";
+
+const url = process.env.DATABASE_URL;
+if (!url) throw new Error("DATABASE_URL is required for integration tests");
+
+const db: DbClient = createPrismaClient(url);
+const meta = { ip: "127.0.0.1" };
+const keyRing = parseKeyRing(`1:${randomBytes(32).toString("base64")}`, 1);
+
+const service = new EndpointsService({
+  repo: new EndpointsRepository(db),
+  audit: new AuditService(new AuditRepository(db)),
+  keyRing,
+  resolve: () => Promise.resolve(["93.184.216.34"]),
+  options: {
+    allowHttp: false,
+    allowPrivateNetworks: false,
+    graceHours: 24,
+  },
+});
+
+const emails = ["ep-a@test.local", "ep-b@test.local"];
+let userA: string;
+let userB: string;
+let projectA: string;
+let projectB: string;
+
+beforeAll(async () => {
+  await db.user.deleteMany({ where: { email: { in: emails } } });
+  const a = await db.user.create({ data: { email: emails[0]!, passwordHash: "x" } });
+  const b = await db.user.create({ data: { email: emails[1]!, passwordHash: "x" } });
+  userA = a.id;
+  userB = b.id;
+  projectA = (await db.project.create({ data: { name: "A", ownerId: userA } })).id;
+  projectB = (await db.project.create({ data: { name: "B", ownerId: userB } })).id;
+});
+
+afterAll(async () => {
+  await db.user.deleteMany({ where: { email: { in: emails } } }); // cascades projects, endpoints, secrets
+  await db.$disconnect();
+});
+
+describe("endpoints tenancy", () => {
+  it("returns 404 for another tenant's endpoint and hides it from listings", async () => {
+    const { endpoint } = await service.create(
+      projectA,
+      userA,
+      { url: "https://hooks.example.com/a", eventTypes: ["*"], timeoutMs: 10_000 },
+      meta,
+    );
+
+    await expect(service.get(projectB, endpoint.id)).rejects.toMatchObject({ status: 404 });
+    await expect(service.pause(projectB, endpoint.id, userB, meta)).rejects.toMatchObject({
+      status: 404,
+    });
+    expect((await service.list(projectB)).map((e) => e.id)).not.toContain(endpoint.id);
+  });
+
+  it("rejects SSRF targets at creation", async () => {
+    await expect(
+      service.create(
+        projectA,
+        userA,
+        { url: "https://127.0.0.1/hook", eventTypes: ["*"], timeoutMs: 10_000 },
+        meta,
+      ),
+    ).rejects.toMatchObject({ status: 422, code: "endpoint_url_rejected" });
+  });
+});
+
+describe("secret rotation", () => {
+  it("keeps exactly one current secret under concurrent rotation", async () => {
+    const { endpoint } = await service.create(
+      projectA,
+      userA,
+      { url: "https://hooks.example.com/rot", eventTypes: ["*"], timeoutMs: 10_000 },
+      meta,
+    );
+
+    const results = await Promise.allSettled([
+      service.rotateSecret(projectA, endpoint.id, userA, meta),
+      service.rotateSecret(projectA, endpoint.id, userA, meta),
+    ]);
+
+    for (const r of results) {
+      if (r.status === "rejected") expect(r.reason).toMatchObject({ status: 409 });
+    }
+
+    const rows = await db.endpointSecret.findMany({ where: { endpointId: endpoint.id } });
+    expect(rows.filter((r) => r.expiresAt === null)).toHaveLength(1);
+    expect(rows.length).toBe(1 + results.filter((r) => r.status === "fulfilled").length);
+  });
+});
+
+
+
+================================================
 FILE: apps/api/test/unit/env.test.ts
 ================================================
 import { describe, expect, it } from "vitest";
@@ -9117,6 +10144,8 @@ const valid = {
   // Minimal PEM-shaped values â€” loadEnv only checks non-empty + \\n â†’ newline transform.
   JWT_PRIVATE_KEY_PEM: "-----BEGIN PRIVATE KEY-----\\nTEST\\n-----END PRIVATE KEY-----",
   JWT_PUBLIC_KEY_PEM: "-----BEGIN PUBLIC KEY-----\\nTEST\\n-----END PUBLIC KEY-----",
+  SECRET_ENCRYPTION_KEYS: "1:" + Buffer.alloc(32, 1).toString("base64"),
+  SECRET_ENCRYPTION_ACTIVE_KEY_ID: "1",
 };
 
 describe("loadEnv", () => {
@@ -9140,10 +10169,9 @@ describe("loadEnv", () => {
   });
 
   it("parses CORS origins allowlist", () => {
-    expect(loadEnv({ ...valid, CORS_ORIGINS: "https://a.test, https://b.test" }).CORS_ORIGINS).toEqual([
-      "https://a.test",
-      "https://b.test",
-    ]);
+    expect(
+      loadEnv({ ...valid, CORS_ORIGINS: "https://a.test, https://b.test" }).CORS_ORIGINS,
+    ).toEqual(["https://a.test", "https://b.test"]);
   });
 
   it("fails fast and names the bad variable", () => {
@@ -9159,6 +10187,7 @@ describe("loadEnv", () => {
     expect(() => loadEnv({ ...valid, PORT: "70000" })).toThrow(/PORT/);
   });
 });
+
 
 
 ================================================
@@ -9186,6 +10215,162 @@ describe("health service", () => {
       10,
     );
     expect((await service.ready()).checks).toEqual({ slow: "fail" });
+  });
+});
+
+
+
+================================================
+FILE: apps/api/test/unit/secret-crypto.test.ts
+================================================
+import { randomBytes } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import {
+  decryptSecret,
+  encryptSecret,
+  generateSigningSecret,
+  parseKeyRing,
+} from "../../src/lib/secret-crypto";
+
+const key = (fill: number) => `${String(fill)}:${Buffer.alloc(32, fill).toString("base64")}`;
+const ring = parseKeyRing(key(1), 1);
+
+describe("secret crypto", () => {
+  it("round-trips", () => {
+    const token = encryptSecret(ring, "whsec_abc", "endpoint:e1");
+    expect(decryptSecret(ring, token, "endpoint:e1")).toBe("whsec_abc");
+  });
+
+  it("uses a fresh nonce per call", () => {
+    expect(encryptSecret(ring, "x", "a")).not.toBe(encryptSecret(ring, "x", "a"));
+  });
+
+  it("fails when the AAD does not match (ciphertext moved to another endpoint)", () => {
+    const token = encryptSecret(ring, "whsec_abc", "endpoint:e1");
+    expect(() => decryptSecret(ring, token, "endpoint:e2")).toThrow();
+  });
+
+  it("fails when the ciphertext is tampered with", () => {
+    const parts = encryptSecret(ring, "whsec_abc", "a").split(":");
+    const ct = Buffer.from(parts[4] ?? "", "base64url");
+    ct[0] = (ct[0] ?? 0) ^ 0xff;
+    parts[4] = ct.toString("base64url");
+    expect(() => decryptSecret(ring, parts.join(":"), "a")).toThrow();
+  });
+
+  it("decrypts with an older key after rotation", () => {
+    const old = encryptSecret(parseKeyRing(key(1), 1), "s", "a");
+    const both = parseKeyRing(`${key(1)},${key(2)}`, 2);
+    expect(decryptSecret(both, old, "a")).toBe("s");
+  });
+
+  it("rejects malformed envelopes", () => {
+    expect(() => decryptSecret(ring, "nope", "a")).toThrow(/Malformed/);
+    expect(() => decryptSecret(ring, "v1:9:a:b:c", "a")).toThrow(/Unknown encryption key/);
+  });
+
+  it("generates Standard Webhooks style secrets", () => {
+    expect(generateSigningSecret()).toMatch(/^whsec_[A-Za-z0-9+/=]{44}$/);
+  });
+});
+
+describe("parseKeyRing", () => {
+  it("rejects a key of the wrong length", () => {
+    expect(() => parseKeyRing(`1:${randomBytes(16).toString("base64")}`, 1)).toThrow(/32 bytes/);
+  });
+
+  it("rejects an active id that is not in the ring", () => {
+    expect(() => parseKeyRing(key(1), 2)).toThrow(/not present/);
+  });
+
+  it("rejects duplicate ids", () => {
+    expect(() => parseKeyRing(`${key(1)},${key(1)}`, 1)).toThrow(/Duplicate/);
+  });
+
+  it("rejects malformed entries", () => {
+    expect(() => parseKeyRing("nocolon", 1)).toThrow(/<id>:<base64>/);
+    expect(() => parseKeyRing(`0:${Buffer.alloc(32).toString("base64")}`, 0)).toThrow(
+      /Invalid key id/,
+    );
+  });
+});
+
+
+
+================================================
+FILE: apps/api/test/unit/tokens.test.ts
+================================================
+// apps/api/test/unit/tokens.test.ts
+import { generateKeyPairSync } from "node:crypto";
+import { importPKCS8, SignJWT } from "jose";
+import { describe, expect, it, beforeAll } from "vitest";
+import { createAccessTokenService, type AccessTokenService } from "../../src/modules/auth/tokens";
+
+const { privateKey, publicKey } = generateKeyPairSync("ed25519", {
+  privateKeyEncoding: { type: "pkcs8", format: "pem" },
+  publicKeyEncoding: { type: "spki", format: "pem" },
+});
+
+const b64url = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
+
+let svc: AccessTokenService;
+let key: Awaited<ReturnType<typeof importPKCS8>>;
+
+beforeAll(async () => {
+  svc = await createAccessTokenService({
+    kid: "k1",
+    privateKeyPem: privateKey,
+    publicKeysPem: { k1: publicKey },
+  });
+  key = await importPKCS8(privateKey, "EdDSA");
+});
+
+const sign = (kid: string, overrides: { exp?: number; aud?: string } = {}) =>
+  new SignJWT({})
+    .setProtectedHeader({ alg: "EdDSA", kid })
+    .setSubject("user_1")
+    .setIssuer("whk-api")
+    .setAudience(overrides.aud ?? "whk-api")
+    .setIssuedAt()
+    .setExpirationTime(overrides.exp ?? "15m")
+    .sign(key);
+
+describe("access token verification", () => {
+  it("accepts a valid token", async () => {
+    expect(await svc.verify(await svc.sign("user_1"))).toEqual({ userId: "user_1" });
+  });
+
+  it("rejects an expired token", async () => {
+    const past = Math.floor(Date.now() / 1000) - 60;
+    await expect(svc.verify(await sign("k1", { exp: past }))).rejects.toThrow();
+  });
+
+  it("rejects an unknown kid", async () => {
+    await expect(svc.verify(await sign("other"))).rejects.toThrow();
+  });
+
+  it("rejects the wrong audience", async () => {
+    await expect(svc.verify(await sign("k1", { aud: "someone-else" }))).rejects.toThrow();
+  });
+
+  it("rejects a tampered payload", async () => {
+    const [h, , s] = (await svc.sign("user_1")).split(".");
+    const forged = b64url({ sub: "admin", iss: "whk-api", aud: "whk-api", exp: 9999999999 });
+    if (!h || !forged || !s) {
+      throw new Error("Invalid JWT test setup");
+    }
+
+    await expect(svc.verify(`${h}.${forged}.${s}`)).rejects.toThrow();
+  });
+
+  it("rejects alg:none", async () => {
+    const token = `${b64url({ alg: "none", typ: "JWT", kid: "k1" })}.${b64url({
+      sub: "admin",
+      iss: "whk-api",
+      aud: "whk-api",
+      exp: 9999999999,
+    })}.`;
+    await expect(svc.verify(token)).rejects.toThrow();
   });
 });
 
@@ -9924,6 +11109,7 @@ export default defineConfig({
 });
 
 
+
 ================================================
 FILE: packages/db/tsconfig.json
 ================================================
@@ -9933,8 +11119,9 @@ FILE: packages/db/tsconfig.json
     "outDir": "dist",
     "rootDir": "."
   },
-  "include": ["src","prisma.config.ts"]
+  "include": ["src", "prisma.config.ts"]
 }
+
 
 
 ================================================
@@ -9947,6 +11134,14 @@ generator client {
 
 datasource db {
   provider = "postgresql"
+}
+
+enum EndpointStatus{
+  active 
+  paused
+  disabled
+  
+  @@map("endpoint_status")
 }
 
 model User {
@@ -9989,6 +11184,7 @@ model Project {
 
   owner   User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   apiKeys ApiKey[]
+  endpoints  Endpoint[]
 
   @@index([ownerId, createdAt])
   @@map("projects")
@@ -10031,6 +11227,42 @@ model AuditLog {
   @@map("audit_logs")
 }
 
+model Endpoint {
+  id              String         @id @default(cuid())
+  projectId       String         @map("project_id")
+  url             String
+  status          EndpointStatus @default(active)
+  eventTypes      String[]       @map("event_types")
+  timeoutMs       Int            @default(10000) @map("timeout_ms")
+  rateLimitPerMin Int?           @map("rate_limit_per_min")
+  createdAt       DateTime       @default(now()) @map("created_at")
+  updatedAt       DateTime       @updatedAt @map("updated_at")
+
+  project Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  secrets EndpointSecret[]
+
+  @@index([projectId, createdAt])
+  @@map("endpoints")
+}
+
+// Secrets are a separate table so rotation can keep the old one valid during a grace window.
+
+model EndpointSecret {
+  id         String    @id @default(cuid())
+  endpointId String    @map("endpoint_id")
+  version    Int
+  ciphertext String // AES-256-GCM, see lib/secret-crypto.ts
+  createdAt  DateTime  @default(now()) @map("created_at")
+  // null = current signing secret. Set = retired, still valid until this instant.
+  expiresAt  DateTime? @map("expires_at")
+
+  endpoint Endpoint @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+
+  @@unique([endpointId, version])
+  @@index([endpointId, expiresAt])
+  @@map("endpoint_secrets")
+}
+
 
 ================================================
 FILE: packages/db/src/index.ts
@@ -10044,18 +11276,31 @@ export type DbClient = PrismaClient;
 export type TxClient = Prisma.TransactionClient;
 
 export function createPrismaClient(connectionString: string): PrismaClient {
-  // v7 driver adapters use node-pg's pool defaults; set limits explicitly.
   const adapter = new PrismaPg({ connectionString, max: 10, connectionTimeoutMillis: 5_000 });
   return new PrismaClient({ adapter, log: ["error", "warn"] });
 }
 
-export function withTx<T>(db: PrismaClient, fn: (tx: TxClient) => Promise<T>): Promise<T> {
-  return db.$transaction(fn);
+export const TX_DEFAULTS = {
+  maxWait: 2_000, // ms to wait for a connection from the pool
+  timeout: 10_000, // ms the transaction may run before Prisma aborts it
+} as const;
+
+export interface TxOptions {
+  isolationLevel?: Prisma.TransactionIsolationLevel;
+}
+
+export function withTx<T>(
+  db: PrismaClient,
+  fn: (tx: TxClient) => Promise<T>,
+  options: TxOptions = {},
+): Promise<T> {
+  return db.$transaction(fn, { ...TX_DEFAULTS, ...options });
 }
 
 export function isUniqueViolation(err: unknown): boolean {
   return err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002";
 }
+
 
 
 ================================================
@@ -10123,9 +11368,310 @@ export function assertNever(value: never, message?: string): never {
 
 
 ================================================
+FILE: packages/domain/src/endpoint-url.ts
+================================================
+import { isBlockedHostname, isIpLiteral, isPublicIp } from "./ssrf-rules";
+
+export const MAX_ENDPOINT_URL_LENGTH = 2048;
+
+export interface EndpointUrlPolicy {
+  /** Dev only. Production config refuses this. */
+  allowHttp: boolean;
+  /** Dev only (e.g. docker-compose mock-receiver). Production config refuses this. */
+  allowPrivateNetworks: boolean;
+}
+
+export type EndpointUrlRejection =
+  | "too_long"
+  | "invalid_url"
+  | "unsupported_scheme"
+  | "credentials_not_allowed"
+  | "blocked_host"
+  | "blocked_address";
+
+export type EndpointUrlCheck =
+  | { ok: true; href: string; hostname: string; isIpLiteral: boolean }
+  | { ok: false; reason: EndpointUrlRejection };
+
+const fail = (reason: EndpointUrlRejection): EndpointUrlCheck => ({ ok: false, reason });
+
+/**
+ * Syntax and literal-address checks. The WHATWG URL parser normalizes decimal, hex,
+ * and octal IPv4 encodings (e.g. 2130706433 -> 127.0.0.1), so they are caught here.
+ * DNS resolution is a separate, I/O step in the API layer.
+ */
+export function checkEndpointUrl(raw: string, policy: EndpointUrlPolicy): EndpointUrlCheck {
+  if (raw.length > MAX_ENDPOINT_URL_LENGTH) return fail("too_long");
+
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return fail("invalid_url");
+  }
+
+  const schemeOk = url.protocol === "https:" || (policy.allowHttp && url.protocol === "http:");
+  if (!schemeOk) return fail("unsupported_scheme");
+  if (url.username !== "" || url.password !== "") return fail("credentials_not_allowed");
+
+  const hostname = url.hostname.replace(/^\[(.*)\]$/, "$1"); // strip IPv6 brackets
+  const literal = isIpLiteral(hostname);
+
+  if (!policy.allowPrivateNetworks) {
+    if (isBlockedHostname(hostname)) return fail("blocked_host");
+    if (literal && !isPublicIp(hostname)) return fail("blocked_address");
+  }
+
+  return { ok: true, href: url.href, hostname, isIpLiteral: literal };
+}
+
+
+
+================================================
 FILE: packages/domain/src/index.ts
 ================================================
 export { assertNever } from "./assert-never";
+export { isBlockedHostname, isIpLiteral, isPublicIp, parseIPv6 } from "./ssrf-rules";
+export {
+  checkEndpointUrl,
+  MAX_ENDPOINT_URL_LENGTH,
+  type EndpointUrlCheck,
+  type EndpointUrlPolicy,
+  type EndpointUrlRejection,
+} from "./endpoint-url";
+
+
+
+================================================
+FILE: packages/domain/src/ssrf-rules.ts
+================================================
+/**
+ * Pure address classification. No I/O.
+ *
+ * IPv6 uses a default-deny policy outside global unicast.
+ * IPv4 uses an explicit deny list.
+ * Invalid or unsupported addresses fail closed.
+ */
+
+type IPv4Groups = [number, number, number, number];
+
+type IPv6Groups = [number, number, number, number, number, number, number, number];
+
+const BLOCKED_HOSTNAMES = new Set(["localhost", "metadata", "metadata.google.internal"]);
+
+const BLOCKED_SUFFIXES = [".localhost", ".local", ".internal", ".localdomain"];
+
+export function isBlockedHostname(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/\.$/, "");
+
+  return BLOCKED_HOSTNAMES.has(h) || BLOCKED_SUFFIXES.some((suffix) => h.endsWith(suffix));
+}
+
+/**
+ * Parses a canonical dotted-decimal IPv4 address.
+ *
+ * Rejects:
+ * - Missing or extra octets
+ * - Non-numeric octets
+ * - Octets outside 0-255
+ * - Leading-zero octets
+ */
+export function parseIPv4(input: string): IPv4Groups | null {
+  const parts = input.split(".");
+
+  if (parts.length !== 4) return null;
+
+  const octets: number[] = [];
+
+  for (const part of parts) {
+    if (!/^(0|[1-9]\d{0,2})$/.test(part)) {
+      return null;
+    }
+
+    const n = Number(part);
+
+    if (n > 255) return null;
+
+    octets.push(n);
+  }
+
+  return octets as IPv4Groups;
+}
+
+/**
+ * Returns eight 16-bit groups, or null.
+ *
+ * Handles:
+ * - Full IPv6 addresses
+ * - Compressed IPv6 addresses using "::"
+ * - Embedded IPv4 addresses
+ *
+ * Rejects zone identifiers because they are not appropriate
+ * for endpoint URL validation.
+ */
+export function parseIPv6(input: string): IPv6Groups | null {
+  let s = input.toLowerCase();
+
+  // Zone identifiers must not be silently stripped.
+  if (s.includes("%")) return null;
+
+  // Convert an embedded IPv4 address into two IPv6 groups.
+  if (s.includes(".")) {
+    const idx = s.lastIndexOf(":");
+
+    if (idx === -1) return null;
+
+    const v4 = parseIPv4(s.slice(idx + 1));
+
+    if (!v4) return null;
+
+    const hi = (v4[0] << 8) | v4[1];
+    const lo = (v4[2] << 8) | v4[3];
+
+    s = `${s.slice(0, idx + 1)}${hi.toString(16)}:${lo.toString(16)}`;
+  }
+
+  const halves = s.split("::");
+
+  // More than one compression marker is invalid.
+  if (halves.length > 2) return null;
+
+  const parseGroups = (part: string): number[] | null => {
+    if (part === "") return [];
+
+    const out: number[] = [];
+
+    for (const group of part.split(":")) {
+      if (!/^[0-9a-f]{1,4}$/.test(group)) {
+        return null;
+      }
+
+      out.push(parseInt(group, 16));
+    }
+
+    return out;
+  };
+
+  const headPart = halves[0];
+
+  if (headPart === undefined) return null;
+
+  const head = parseGroups(headPart);
+  if (!head) return null;
+
+  // Without "::", exactly eight groups are required.
+  if (halves.length === 1) {
+    if (head.length !== 8) return null;
+
+    return head as IPv6Groups;
+  }
+
+  const tailPart = halves[1];
+
+  if (tailPart === undefined) return null;
+
+  const tail = parseGroups(tailPart);
+
+  if (!tail) return null;
+
+  // "::" must replace at least one group.
+  const fill = 8 - head.length - tail.length;
+
+  if (fill < 1) return null;
+
+  return [...head, ...new Array<number>(fill).fill(0), ...tail] as IPv6Groups;
+}
+
+/**
+ * Checks whether an IPv4 address falls outside the blocked ranges.
+ */
+function isPublicIPv4([a, b, c]: IPv4Groups): boolean {
+  // 0.0.0.0/8, 10.0.0.0/8, 127.0.0.0/8
+  if (a === 0 || a === 10 || a === 127) return false;
+
+  // Carrier-grade NAT: 100.64.0.0/10
+  if (a === 100 && b >= 64 && b <= 127) return false;
+
+  // Link-local and cloud metadata: 169.254.0.0/16
+  if (a === 169 && b === 254) return false;
+
+  // Private: 172.16.0.0/12
+  if (a === 172 && b >= 16 && b <= 31) return false;
+
+  // IETF special-purpose and TEST-NET-1.
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) {
+    return false;
+  }
+
+  // Private: 192.168.0.0/16
+  if (a === 192 && b === 168) return false;
+
+  // Benchmarking: 198.18.0.0/15
+  if (a === 198 && (b === 18 || b === 19)) return false;
+
+  // TEST-NET-2: 198.51.100.0/24
+  if (a === 198 && b === 51 && c === 100) return false;
+
+  // TEST-NET-3: 203.0.113.0/24
+  if (a === 203 && b === 0 && c === 113) return false;
+
+  // Multicast, reserved, and broadcast.
+  if (a >= 224) return false;
+
+  return true;
+}
+
+/**
+ * Only global unicast IPv6 addresses in 2000::/3 are considered.
+ *
+ * Explicitly blocks:
+ * - Documentation: 2001:db8::/32
+ * - Teredo: 2001::/32
+ * - 6to4: 2002::/16
+ *
+ * Other non-global ranges are rejected by the 2000::/3 check.
+ */
+function isPublicIPv6(g: IPv6Groups): boolean {
+  const first = g[0];
+
+  // Only 2000::/3.
+  if ((first & 0xe000) !== 0x2000) return false;
+
+  // Documentation: 2001:db8::/32
+  if (first === 0x2001 && g[1] === 0x0db8) return false;
+
+  // Teredo: 2001::/32
+  if (first === 0x2001 && g[1] === 0x0000) return false;
+
+  // 6to4: 2002::/16
+  if (first === 0x2002) return false;
+
+  return true;
+}
+
+export function isIpLiteral(hostname: string): boolean {
+  return parseIPv4(hostname) !== null || parseIPv6(hostname) !== null;
+}
+
+/**
+ * Fails closed: anything that is not a parseable address
+ * outside the configured blocked ranges is rejected.
+ */
+export function isPublicIp(ip: string): boolean {
+  const v4 = parseIPv4(ip);
+
+  if (v4 !== null) {
+    return isPublicIPv4(v4);
+  }
+
+  const v6 = parseIPv6(ip);
+
+  if (v6 !== null) {
+    return isPublicIPv6(v6);
+  }
+
+  return false;
+}
 
 
 
@@ -10142,6 +11688,233 @@ describe("assertNever", () => {
 
   it("uses a custom message when given", () => {
     expect(() => assertNever("x" as never, "custom")).toThrow("custom");
+  });
+});
+
+
+
+================================================
+FILE: packages/domain/test/unit/endpoint-url.test.ts
+================================================
+import { describe, expect, it } from "vitest";
+import { checkEndpointUrl, MAX_ENDPOINT_URL_LENGTH } from "../../src/index";
+
+const strict = { allowHttp: false, allowPrivateNetworks: false };
+const dev = { allowHttp: true, allowPrivateNetworks: true };
+
+describe("checkEndpointUrl (strict)", () => {
+  it("accepts a public https URL", () => {
+    const r = checkEndpointUrl("https://hooks.example.com/in", strict);
+    expect(r).toMatchObject({ ok: true, hostname: "hooks.example.com", isIpLiteral: false });
+  });
+
+  it("accepts a public IP literal", () => {
+    expect(checkEndpointUrl("https://8.8.8.8/hook", strict)).toMatchObject({
+      ok: true,
+      isIpLiteral: true,
+    });
+  });
+
+  it.each([
+    ["http://example.com/", "unsupported_scheme"],
+    ["ftp://example.com/", "unsupported_scheme"],
+    ["https://user:pw@example.com/", "credentials_not_allowed"],
+    ["https://localhost/x", "blocked_host"],
+    ["https://api.internal/x", "blocked_host"],
+    ["https://127.0.0.1/", "blocked_address"],
+    ["https://[::1]/", "blocked_address"],
+    ["https://[::ffff:127.0.0.1]/", "blocked_address"],
+    ["https://2130706433/", "blocked_address"], // decimal -> 127.0.0.1
+    ["https://0x7f.0.0.1/", "blocked_address"], // hex -> 127.0.0.1
+    ["https://169.254.169.254/latest", "blocked_address"],
+    ["not a url", "invalid_url"],
+  ] as const)("rejects %s as %s", (raw, reason) => {
+    expect(checkEndpointUrl(raw, strict)).toEqual({ ok: false, reason });
+  });
+
+  it("rejects URLs over the length cap", () => {
+    const raw = `https://a.com/${"a".repeat(MAX_ENDPOINT_URL_LENGTH)}`;
+    expect(checkEndpointUrl(raw, strict)).toEqual({ ok: false, reason: "too_long" });
+  });
+});
+
+describe("checkEndpointUrl (dev policy)", () => {
+  it("allows http and private addresses when explicitly enabled", () => {
+    expect(checkEndpointUrl("http://mock-receiver:4000/hook", dev)).toMatchObject({ ok: true });
+    expect(checkEndpointUrl("http://127.0.0.1:4000/hook", dev)).toMatchObject({ ok: true });
+  });
+
+  it("still rejects credentials and bad schemes", () => {
+    expect(checkEndpointUrl("ftp://x", dev)).toEqual({ ok: false, reason: "unsupported_scheme" });
+    expect(checkEndpointUrl("http://a:b@x", dev)).toEqual({
+      ok: false,
+      reason: "credentials_not_allowed",
+    });
+  });
+});
+
+
+
+================================================
+FILE: packages/domain/test/unit/ssrf-rules.test.ts
+================================================
+import { describe, expect, it } from "vitest";
+import { isBlockedHostname, isIpLiteral, isPublicIp, parseIPv6 } from "../../src/index";
+
+describe("isPublicIp", () => {
+  it.each([
+    "127.0.0.1",
+    "10.1.2.3",
+    "172.16.0.1",
+    "172.31.255.255",
+    "192.168.1.1",
+    "169.254.169.254",
+    "100.64.0.1",
+    "0.0.0.0",
+    "224.0.0.1",
+    "255.255.255.255",
+    "198.18.0.1",
+    "198.19.0.1",
+    "198.51.100.7",
+    "203.0.113.9",
+    "192.0.2.1",
+    "192.0.0.1",
+  ])("blocks private/reserved IPv4 %s", (ip) => {
+    expect(isPublicIp(ip)).toBe(false);
+  });
+
+  it.each([
+    "8.8.8.8",
+    "1.1.1.1",
+    "172.32.0.1",
+    "100.63.0.1",
+    "100.128.0.1",
+    "192.0.1.1",
+    "198.17.0.1",
+  ])("allows IPv4 outside the configured blocked ranges %s", (ip) => {
+    expect(isPublicIp(ip)).toBe(true);
+  });
+
+  it.each(["001.002.003.004", "08.8.8.8", "192.168.001.001"])(
+    "rejects noncanonical IPv4 %s",
+    (ip) => {
+      expect(isPublicIp(ip)).toBe(false);
+    },
+  );
+
+  it.each([
+    "::",
+    "::1",
+    "fe80::1",
+    "fc00::1",
+    "fd12:3456::1",
+    "ff02::1",
+    "2001:db8::1",
+    "2002::1",
+    "2001::1",
+    "64:ff9b::808:808",
+    "::ffff:127.0.0.1",
+    "::ffff:8.8.8.8",
+    "::ffff:7f00:1",
+  ])("blocks non-global IPv6 %s", (ip) => {
+    expect(isPublicIp(ip)).toBe(false);
+  });
+
+  it.each(["2606:4700:4700::1111", "2001:4860:4860::8888", "2001:4860:4860:0:0:0:0:8888"])(
+    "allows global IPv6 %s",
+    (ip) => {
+      expect(isPublicIp(ip)).toBe(true);
+    },
+  );
+
+  it.each([
+    "not-an-ip",
+    "1.2.3",
+    "256.1.1.1",
+    "1::2::3",
+    ":::",
+    "1:2:3:4:5:6:7:8:9",
+    "1.2.3.4:5",
+    "1:2:3:4:5:6:7",
+    "1:2:3:4:5:6:7:8::",
+    "2001:db8::192.0.2.999",
+    "2001:db8::192.0.2",
+  ])("fails closed on unparseable address %s", (ip) => {
+    expect(isPublicIp(ip)).toBe(false);
+  });
+
+  it("rejects IPv6 addresses with zone identifiers", () => {
+    expect(isPublicIp("fe80::1%eth0")).toBe(false);
+    expect(isPublicIp("2001:4860::1%eth0")).toBe(false);
+  });
+});
+
+describe("parseIPv6", () => {
+  it("parses compressed IPv6", () => {
+    expect(parseIPv6("1:2:3:4:5:6:7::")).toEqual([1, 2, 3, 4, 5, 6, 7, 0]);
+  });
+
+  it("parses a full uncompressed IPv6 address", () => {
+    expect(parseIPv6("1:2:3:4:5:6:7:8")).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+  });
+
+  it("parses IPv6 addresses containing embedded IPv4", () => {
+    expect(parseIPv6("::ffff:192.0.2.1")).toEqual([0, 0, 0, 0, 0, 0xffff, 0xc000, 0x0201]);
+  });
+
+  it("rejects IPv6 addresses containing zone identifiers", () => {
+    expect(parseIPv6("fe80::1%eth0")).toBeNull();
+    expect(parseIPv6("2001:4860::1%eth0")).toBeNull();
+  });
+
+  it.each([
+    "1.2.3.4",
+    "2001:db8::192.0.2.999",
+    "2001:db8::192.0.2",
+    "2001:db8::192.000.2.1",
+    "1:2:3:4:5:6:7:8::",
+    "1:2:3:4:5:6:7",
+    "1::2::3",
+    "gggg::1",
+    ":::",
+  ])("rejects malformed IPv6 input %s", (ip) => {
+    expect(parseIPv6(ip)).toBeNull();
+  });
+});
+
+describe("isIpLiteral", () => {
+  it("recognizes IPv4 literals", () => {
+    expect(isIpLiteral("8.8.8.8")).toBe(true);
+  });
+
+  it("recognizes IPv6 literals", () => {
+    expect(isIpLiteral("2001:4860:4860::8888")).toBe(true);
+  });
+
+  it("rejects hostnames and malformed addresses", () => {
+    expect(isIpLiteral("hooks.example.com")).toBe(false);
+    expect(isIpLiteral("999.1.1.1")).toBe(false);
+    expect(isIpLiteral("001.002.003.004")).toBe(false);
+    expect(isIpLiteral("fe80::1%eth0")).toBe(false);
+  });
+});
+
+describe("isBlockedHostname", () => {
+  it.each([
+    "localhost",
+    "LOCALHOST.",
+    "api.localhost",
+    "printer.local",
+    "db.internal",
+    "metadata",
+    "metadata.google.internal",
+    "cache.localdomain",
+  ])("blocks %s", (hostname) => {
+    expect(isBlockedHostname(hostname)).toBe(true);
+  });
+
+  it("allows ordinary hostnames", () => {
+    expect(isBlockedHostname("hooks.example.com")).toBe(false);
   });
 });
 
@@ -10178,15 +11951,13 @@ export function createConfig({ tsconfigRootDir }) {
         globals: globals.node,
         parserOptions: {
           projectService: {
-                  allowDefaultProject: [
-                    "prisma.config.ts",
-                    // add others if you have them, e.g. "vitest.config.ts", "*.config.ts"
-                  ],
-                },
+            allowDefaultProject: [
+              "prisma.config.ts",
+              // add others if you have them, e.g. "vitest.config.ts", "*.config.ts"
+            ],
+          },
           tsconfigRootDir,
         },
-         
-        
       },
       rules: {
         "@typescript-eslint/no-floating-promises": "error",
@@ -10482,20 +12253,17 @@ FILE: packages/tsconfig/package.json
 ================================================
 FILE: scripts/verify-boundaries.mjs
 ================================================
+// scripts/verify-boundaries.mjs
 import { spawnSync } from "node:child_process";
 
-const bashPath = "C:\\Program Files\\Git\\bin\\bash.exe";
-
-const result = spawnSync(bashPath, ["scripts/verify-boundaries.sh"], {
-  stdio: "inherit",
-  shell: false,
-});
+// Override with BASH_BIN on Windows if `bash` resolves to WSL.
+const bash = process.env.BASH_BIN ?? "bash";
+const result = spawnSync(bash, ["scripts/verify-boundaries.sh"], { stdio: "inherit" });
 
 if (result.error) {
-  console.error("Failed to execute Git Bash:", result.error);
+  console.error("Failed to execute bash:", result.error);
   process.exit(1);
 }
-
 process.exit(result.status ?? 1);
 
 
