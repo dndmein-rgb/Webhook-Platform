@@ -114,6 +114,15 @@ Directory structure:
     │       │   ├── main.ts
     │       │   ├── config/
     │       │   │   └── env.ts
+    │       │   ├── delivery/
+    │       │   │   ├── concurrency-cap.ts
+    │       │   │   ├── processor.ts
+    │       │   │   ├── secret-crypto.ts
+    │       │   │   ├── sender.ts
+    │       │   │   └── ssrf-agent.ts
+    │       │   ├── fanout/
+    │       │   │   ├── fanout.service.ts
+    │       │   │   └── outbox-poller.ts
     │       │   └── roles/
     │       │       ├── delivery.role.ts
     │       │       ├── fanout.role.ts
@@ -124,7 +133,8 @@ Directory structure:
     │       │       └── types.ts
     │       └── test/
     │           └── unit/
-    │               └── parse-roles.test.ts
+    │               ├── parse-roles.test.ts
+    │               └── processor.test.ts
     ├── infra/
     │   ├── alerts/
     │   │   └── .gitkeep
@@ -151,14 +161,17 @@ Directory structure:
     │   │   ├── vitest.config.ts
     │   │   ├── src/
     │   │   │   ├── assert-never.ts
+    │   │   │   ├── classify.ts
     │   │   │   ├── endpoint-url.ts
     │   │   │   ├── event-type-match.ts
     │   │   │   ├── index.ts
     │   │   │   ├── payload-hash.ts
+    │   │   │   ├── signing.ts
     │   │   │   └── ssrf-rules.ts
     │   │   └── test/
     │   │       └── unit/
     │   │           ├── assert-never.test.ts
+    │   │           ├── classify.test.ts
     │   │           ├── endpoint-url.test.ts
     │   │           ├── event-type-match.test.ts
     │   │           ├── payload-hash.test.ts
@@ -186,9 +199,22 @@ Directory structure:
     │   │   └── test/
     │   │       └── unit/
     │   │           └── logger.test.ts
-    │   └── tsconfig/
-    │       ├── base.json
-    │       └── package.json
+    │   ├── queue/
+    │   │   ├── package.json
+    │   │   ├── tsconfig.json
+    │   │   └── src/
+    │   │       ├── factory.ts
+    │   │       ├── index.ts
+    │   │       ├── names.ts
+    │   │       └── payload.ts
+    │   ├── tsconfig/
+    │   │   ├── base.json
+    │   │   └── package.json
+    │   └── verify-sdk/
+    │       ├── package.json
+    │       ├── tsconfig.json
+    │       └── src/
+    │           └── index.ts
     ├── scripts/
     │   ├── verify-boundaries.mjs
     │   ├── verify-boundaries.sh
@@ -462,15 +488,33 @@ importers:
 
   apps/worker:
     dependencies:
+      '@whk/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      '@whk/domain':
+        specifier: workspace:*
+        version: link:../../packages/domain
+      '@whk/queue':
+        specifier: workspace:*
+        version: link:../../packages/queue
+      bullmq:
+        specifier: ^5.0.0
+        version: 5.81.6
+      ioredis:
+        specifier: ^5.4.2
+        version: 5.11.1
       pino:
         specifier: ^9.5.0
         version: 9.14.0
+      undici:
+        specifier: ^7.0.0
+        version: 7.30.2
       zod:
-        specifier: ^3.24.0
-        version: 3.25.76
+        specifier: ^4.1.0
+        version: 4.6.7
     devDependencies:
       '@types/node':
-        specifier: ^22.9.0
+        specifier: ^22.20.5
         version: 22.20.5
       '@whk/observability':
         specifier: workspace:*
@@ -585,7 +629,44 @@ importers:
         specifier: ^2.1.8
         version: 2.1.9(@types/node@22.20.5)
 
+  packages/queue:
+    dependencies:
+      bullmq:
+        specifier: ^5.0.0
+        version: 5.81.6
+      ioredis:
+        specifier: ^5.4.2
+        version: 5.11.1
+      zod:
+        specifier: ^3.24.0
+        version: 3.25.76
+    devDependencies:
+      '@whk/tsconfig':
+        specifier: workspace:*
+        version: link:../tsconfig
+      typescript:
+        specifier: ^5.7.2
+        version: 5.9.3
+      vitest:
+        specifier: ^2.1.8
+        version: 2.1.9(@types/node@22.20.5)
+
   packages/tsconfig: {}
+
+  packages/verify-sdk:
+    devDependencies:
+      '@types/node':
+        specifier: ^22.9.0
+        version: 22.20.5
+      '@whk/tsconfig':
+        specifier: workspace:*
+        version: link:../tsconfig
+      typescript:
+        specifier: ^5.7.2
+        version: 5.9.3
+      vitest:
+        specifier: ^2.1.8
+        version: 2.1.9(@types/node@22.20.5)
 
 packages:
 
@@ -1234,6 +1315,36 @@ packages:
 
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
+
+  '@msgpackr-extract/msgpackr-extract-darwin-arm64@3.0.7':
+    resolution: {integrity: sha512-2zPHLn+MuGJ6GP/5jDrwa9Jy0CI+D3Ibpvopf5SFfmc1G9gdofR4uB7YrJAAp4vodn/7iDOciyv8bgkRPLw7cA==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@msgpackr-extract/msgpackr-extract-darwin-x64@3.0.7':
+    resolution: {integrity: sha512-of1miwFfEdgs5nythewsEoocfpbjzUf8PC996YDe3kAyv0ZJiMJs5NXlYhE6IdjxfNEPqUXj/BYBnpD8kRdfeQ==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@msgpackr-extract/msgpackr-extract-linux-arm64@3.0.7':
+    resolution: {integrity: sha512-jcRydYARTW0gX5idJhxV7m3KkRUD7KtZLYFF1ZY18HrPqpGY0TCqPUTJCwka2kVfVOwfKs3ZmlPSmQb4S6xj7w==}
+    cpu: [arm64]
+    os: [linux]
+
+  '@msgpackr-extract/msgpackr-extract-linux-arm@3.0.7':
+    resolution: {integrity: sha512-aDPbiEkFHs3H68705JKxJ15IT41wFdvDhba1pL8ygfdoshboL5dsXtiu76/CqhLWYneE+9hwBE+0abqNOiQ4Bw==}
+    cpu: [arm]
+    os: [linux]
+
+  '@msgpackr-extract/msgpackr-extract-linux-x64@3.0.7':
+    resolution: {integrity: sha512-A9xOmARctmUvHrBj5GGzGAigsZFnqE4kld5oprX3PyPbkVALV4jwBc17gPZrhSOvnXQc81hE9K7S2hDUCgialA==}
+    cpu: [x64]
+    os: [linux]
+
+  '@msgpackr-extract/msgpackr-extract-win32-x64@3.0.7':
+    resolution: {integrity: sha512-PRBiOqK4mcR0rvm6nybO7pSOYRR2Zza0+43UK2IvbVGelzMqZViiZJmOWGuWOX678QKESO6YrHx36z43nSS6iQ==}
+    cpu: [x64]
+    os: [win32]
 
   '@node-rs/argon2-android-arm-eabi@2.2.2':
     resolution: {integrity: sha512-c11BOrPLBWNC1cDyzGB+Bil+flmxfZbB2hv8EhcobmAsFKMyqkHPNhUY4qhcjv1U+4+Vmw4G8H+l224iO2g/Dw==}
@@ -1956,6 +2067,15 @@ packages:
     resolution: {integrity: sha512-yQbXgO/OSZVD2IsiLlro+7Hf6Q18EJrKSEsdoMzKePKXct3gvD8oLcOQdIzGupr5Fj+EDe8gO/lxc1BzfMpxvA==}
     engines: {node: '>=8'}
 
+  bullmq@5.81.6:
+    resolution: {integrity: sha512-LkOmfh8Fer/8ZuLGiGtU0rc9h9kHNpE7s1dy40vARv/yp6VhUfLCj7vwAYYJPdTxQ/FRNXQB+47npr+MUPyg2w==}
+    engines: {node: '>=12.22.0'}
+    peerDependencies:
+      redis: '>=5.0.0'
+    peerDependenciesMeta:
+      redis:
+        optional: true
+
   bundle-require@5.1.0:
     resolution: {integrity: sha512-3WrrOuZiyaaZPWiEt4G3+IffISVC9HYlWueJEBWED4ZH4aIAC2PnkdnuRrR94M+w6yGWn4AglWtJtBI8YqvgoA==}
     engines: {node: ^12.20.0 || ^14.13.1 || >=16.0.0}
@@ -2127,6 +2247,11 @@ packages:
       typescript:
         optional: true
 
+  cron-parser@4.9.0:
+    resolution: {integrity: sha512-p0SaNjrHOnQeR8/VnfGbmg9te2kfyYSQ7Sc/j/6DtPL3JQvKxmjO9TSjNFpujqV3vEYYBvNNvXSxzyksBWAx1Q==}
+    engines: {node: '>=12.0.0'}
+    deprecated: v4 is no longer maintained, upgrade to v5
+
   cross-spawn@7.0.6:
     resolution: {integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==}
     engines: {node: '>= 8'}
@@ -2234,6 +2359,10 @@ packages:
 
   destr@2.0.5:
     resolution: {integrity: sha512-ugFTXCtDZunbzasqBxrK93Ik/DRYsO6S/fedkWEMKqt04xZ4csmnmwGDBAb07QWNaGMAmnTIemsYZCksjATwsA==}
+
+  detect-libc@2.1.2:
+    resolution: {integrity: sha512-Btj2BOOO83o3WyH59e8MgXsxEQVcarkUOpEYrubB0urwnN10yQ364rsiByU11nZlqWYZm05i/of7io4mzihBtQ==}
+    engines: {node: '>=8'}
 
   dot-prop@5.3.0:
     resolution: {integrity: sha512-QM8q3zDe58hqUqjraQOmzZ1LIH9SWQJTlEKCH4kJ2oQvLZk7RbQXvtDM2XEq3fwkV9CCvvH4LA0AV+ogFsBM2Q==}
@@ -2865,6 +2994,10 @@ packages:
     resolution: {integrity: sha512-5J9ysMYUpYIg9RF2vJpy9SinEmSviFSe0GyPpCQ4L5QSkLAgeLXlTAOu2ZwWUU5m+0SBl6gUU1R1ZQB3aKypfA==}
     engines: {bun: '>=1.0.0', deno: '>=1.30.0', node: '>=8.0.0'}
 
+  luxon@3.7.2:
+    resolution: {integrity: sha512-vtEhXh/gNjI9Yg1u4jX/0YVPMvxzHuGgCm6tC5kZyb08yjGWGnqAjGJvcXbqQR2P3MyMEFnRbpcdFS6PBcLqew==}
+    engines: {node: '>=12'}
+
   magic-string@0.30.21:
     resolution: {integrity: sha512-vd2F4YUyEXKGcLHoq+TEyCjxueSeHnFxyyjNp80yg0XV4vUhnDer/lvvlqM/arB5bXQN5K2/3oinyCRyx8T2CQ==}
 
@@ -2946,6 +3079,13 @@ packages:
   ms@2.1.3:
     resolution: {integrity: sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==}
 
+  msgpackr-extract@3.0.7:
+    resolution: {integrity: sha512-/dOQboWnkR1cjm88XyH/cGSivECGgyQu3814+bNUAq5wACQC8Ya/CViB9WApvWJ5Hya/JJQQmUeBFOZj8MLjGA==}
+    hasBin: true
+
+  msgpackr@2.0.5:
+    resolution: {integrity: sha512-cef05H/dSYpLpqp3sj/qyZh5vhUYCalnaLO7j1yOmpsR0y/XwLVtK7r5gn+U/F7CTEfMowcGhlUQJDLcLf7jcA==}
+
   mysql2@3.24.4:
     resolution: {integrity: sha512-A2olluVlj0mvgyIRRISMEzXc51m+21mRtcMVjJyIpt2GG98+XrC9m9HzsqcMsX2LcnfccJvY5NB22g8fENBnOA==}
     engines: {node: '>= 8.0'}
@@ -2970,6 +3110,14 @@ packages:
   negotiator@1.1.0:
     resolution: {integrity: sha512-NMPBRMJgiQHjbd8phG3Vebdx4kZ1H121rbl5IkMqeOsahptB9BKo/d7oJ3zTXqTgagn2bWlNSXkh0QUGM31RYg==}
     engines: {node: '>=18'}
+
+  node-abort-controller@3.1.1:
+    resolution: {integrity: sha512-AGK2yQKIjRuqnc6VkX2Xj5d+QW8xZ87pa1UK6yA6ouUyuxfHuMP6umE5QK7UmTeOAymo+Zx1Fxiuw9rVx8taHQ==}
+    deprecated: This package is no longer needed on supported Node.js versions. Node.js 16+ includes AbortController and AbortSignal as built-in globals. All Node.js versions requiring this polyfill are end-of-life. Use the built-in globals instead.
+
+  node-gyp-build-optional-packages@5.2.2:
+    resolution: {integrity: sha512-s+w+rBWnpTMwSFbaE0UXsRlg7hU4FjekKU4eyAih5T8nJuNZT1nNsskXpxmeqSK9UzkBl6UgRlnKc8hz8IEqOw==}
+    hasBin: true
 
   npm-run-path@5.3.0:
     resolution: {integrity: sha512-ppwTtiJZq0O/ai0z7yfudtBpWIoxM8yE6nHi1X47eFR2EWORqfbu6CnPlNsjeN683eT0qG6H/Pyf9fCcvjnnnQ==}
@@ -3374,6 +3522,11 @@ packages:
   secure-json-parse@4.1.1:
     resolution: {integrity: sha512-lnd81MQEZKjhW/Gd2TQqdd4XP6QYNdDW/EP+I7nTrFHP9y2LmaGPIHk9xsnzcOiEr1c39c/e84xFgGviQKBTRw==}
 
+  semver@7.8.5:
+    resolution: {integrity: sha512-Y7/KDsb8LjooZpwaqGyulO6DQlksgCncchHGk+sZIY4SBvUocMBEFH5Ur1fI4dV+Jvl0w6cjvucaIi40puRioA==}
+    engines: {node: '>=10'}
+    hasBin: true
+
   semver@7.8.6:
     resolution: {integrity: sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw==}
     engines: {node: '>=10'}
@@ -3606,6 +3759,9 @@ packages:
     resolution: {integrity: sha512-NoZ4roiN7LnbKn9QqE1amc9DJfzvZXxF4xDavcOWt1BPkdx+m+0gJuPM+S0vCe7zTJMYUP0R8pO2XMr+Y8oLIg==}
     engines: {node: '>=6'}
 
+  tslib@2.8.1:
+    resolution: {integrity: sha512-oJFu94HQb+KVduSUQL7wnpmqnfmLsOA/nAh6b6EH0wCEoK0/mPeXU6c3wKDV83MkOuHPRHtSXKKU99IBazS/2w==}
+
   tsup@8.5.1:
     resolution: {integrity: sha512-xtgkqwdhpKWr3tKPmCkvYmS9xnQK3m3XgxZHwSUjvfTjp7YfXe5tT3GgWi0F2N+ZSMsOeWeZFh7ZZFg5iPhing==}
     engines: {node: '>=18'}
@@ -3659,6 +3815,10 @@ packages:
 
   undici-types@6.21.0:
     resolution: {integrity: sha512-iwDZqg0QAGrg9Rav5H4n0M64c3mkR59cJ6wQp+7C4nI0gsmExaedaYLNO44eT4AtBBwjbTiGPMlt2Md0T9H9JQ==}
+
+  undici@7.30.2:
+    resolution: {integrity: sha512-mLyPQnHwUxaM/rideoK/+KL8DaAJLRl4aBCfmX444aCSLnIaomqPLtNRe2jdCYcsk5wZzXrDIQC8ZeYNRAYyIA==}
+    engines: {node: '>=20.18.1'}
 
   unicorn-magic@0.1.0:
     resolution: {integrity: sha512-lRfVq8fE8gz6QMBuDM6a+LO3IAzTi05H6gCVaUpir2E1Rwpo4ZUog45KpNXKC/Mn3Yb9UDuHumeFTo9iV/D9FQ==}
@@ -4279,6 +4439,24 @@ snapshots:
     dependencies:
       '@jridgewell/resolve-uri': 3.1.3
       '@jridgewell/sourcemap-codec': 1.6.0
+
+  '@msgpackr-extract/msgpackr-extract-darwin-arm64@3.0.7':
+    optional: true
+
+  '@msgpackr-extract/msgpackr-extract-darwin-x64@3.0.7':
+    optional: true
+
+  '@msgpackr-extract/msgpackr-extract-linux-arm64@3.0.7':
+    optional: true
+
+  '@msgpackr-extract/msgpackr-extract-linux-arm@3.0.7':
+    optional: true
+
+  '@msgpackr-extract/msgpackr-extract-linux-x64@3.0.7':
+    optional: true
+
+  '@msgpackr-extract/msgpackr-extract-win32-x64@3.0.7':
+    optional: true
 
   '@node-rs/argon2-android-arm-eabi@2.2.2':
     optional: true
@@ -5032,6 +5210,17 @@ snapshots:
     dependencies:
       fill-range: 7.1.1
 
+  bullmq@5.81.6:
+    dependencies:
+      cron-parser: 4.9.0
+      ioredis: 5.11.1
+      msgpackr: 2.0.5
+      node-abort-controller: 3.1.1
+      semver: 7.8.5
+      tslib: 2.8.1
+    transitivePeerDependencies:
+      - supports-color
+
   bundle-require@5.1.0(esbuild@0.27.7):
     dependencies:
       esbuild: 0.27.7
@@ -5192,6 +5381,10 @@ snapshots:
     optionalDependencies:
       typescript: 5.9.3
 
+  cron-parser@4.9.0:
+    dependencies:
+      luxon: 3.7.2
+
   cross-spawn@7.0.6:
     dependencies:
       path-key: 3.1.1
@@ -5298,6 +5491,9 @@ snapshots:
       watskeburt: 4.2.3
 
   destr@2.0.5: {}
+
+  detect-libc@2.1.2:
+    optional: true
 
   dot-prop@5.3.0:
     dependencies:
@@ -5982,6 +6178,8 @@ snapshots:
 
   lru.min@1.1.5: {}
 
+  luxon@3.7.2: {}
+
   magic-string@0.30.21:
     dependencies:
       '@jridgewell/sourcemap-codec': 1.6.0
@@ -6055,6 +6253,22 @@ snapshots:
 
   ms@2.1.3: {}
 
+  msgpackr-extract@3.0.7:
+    dependencies:
+      node-gyp-build-optional-packages: 5.2.2
+    optionalDependencies:
+      '@msgpackr-extract/msgpackr-extract-darwin-arm64': 3.0.7
+      '@msgpackr-extract/msgpackr-extract-darwin-x64': 3.0.7
+      '@msgpackr-extract/msgpackr-extract-linux-arm': 3.0.7
+      '@msgpackr-extract/msgpackr-extract-linux-arm64': 3.0.7
+      '@msgpackr-extract/msgpackr-extract-linux-x64': 3.0.7
+      '@msgpackr-extract/msgpackr-extract-win32-x64': 3.0.7
+    optional: true
+
+  msgpackr@2.0.5:
+    optionalDependencies:
+      msgpackr-extract: 3.0.7
+
   mysql2@3.24.4(@types/node@22.20.5):
     dependencies:
       '@types/node': 22.20.5
@@ -6083,6 +6297,13 @@ snapshots:
   negotiator@1.1.0:
     dependencies:
       content-type: 2.1.0
+
+  node-abort-controller@3.1.1: {}
+
+  node-gyp-build-optional-packages@5.2.2:
+    dependencies:
+      detect-libc: 2.1.2
+    optional: true
 
   npm-run-path@5.3.0:
     dependencies:
@@ -6486,6 +6707,8 @@ snapshots:
 
   secure-json-parse@4.1.1: {}
 
+  semver@7.8.5: {}
+
   semver@7.8.6: {}
 
   send@1.2.1:
@@ -6713,6 +6936,8 @@ snapshots:
       minimist: 1.2.8
       strip-bom: 3.0.0
 
+  tslib@2.8.1: {}
+
   tsup@8.5.1(jiti@2.6.1)(postcss@8.5.33)(tsx@4.23.15)(typescript@5.9.3)(yaml@2.9.1):
     dependencies:
       bundle-require: 5.1.0(esbuild@0.27.7)
@@ -6783,6 +7008,8 @@ snapshots:
   ufo@1.6.4: {}
 
   undici-types@6.21.0: {}
+
+  undici@7.30.2: {}
 
   unicorn-magic@0.1.0: {}
 
@@ -7616,7 +7843,7 @@ const booleanFlag = z
   .default("false")
   .transform((v) => v === "true");
 
-const schema = z
+export const envSchema= z
   .object({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
@@ -7675,18 +7902,11 @@ const schema = z
     }
   });
 
-export type Env = z.infer<typeof schema>;
+export type Env = z.infer<typeof envSchema>;
 
-/** Takes the source as an argument so tests never depend on the real process.env. */
-export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
-  const result = schema.safeParse(source);
-  if (!result.success) {
-    const lines = result.error.issues.map((i) => `  - ${i.path.join(".")}: ${i.message}`);
-    throw new Error(`Invalid environment:\n${lines.join("\n")}`);
-  }
-  return result.data;
+export function loadEnv(source: NodeJS.ProcessEnv): Env {
+  return envSchema.parse(source);
 }
-
 
 
 ================================================
@@ -11033,12 +11253,20 @@ FILE: apps/worker/package.json
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests"
   },
-  "dependencies": {
-    "pino": "^9.5.0",
-    "zod": "^3.24.0"
-  },
+  
+    "dependencies": {
+      "@whk/db": "workspace:*",
+      "@whk/domain": "workspace:*",
+      "@whk/queue": "workspace:*",
+      "bullmq": "^5.0.0",
+      "ioredis": "^5.4.2",
+      "pino": "^9.5.0",
+      "undici": "^7.0.0",
+      "zod": "^4.1.0"
+    },
+  
   "devDependencies": {
-    "@types/node": "^22.9.0",
+    "@types/node": "^22.20.5",
     "@whk/observability": "workspace:*",
     "@whk/tsconfig": "workspace:*",
     "tsup": "^8.3.5",
@@ -11162,9 +11390,20 @@ import { z } from "zod";
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
-  DATABASE_URL: z.string().url(),
-  REDIS_URL: z.string().url(),
+  DATABASE_URL: z.url(),
+  REDIS_URL: z.url(),
   SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().positive().default(10_000),
+
+  WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(200).default(20),
+  PER_ENDPOINT_CONCURRENCY: z.coerce.number().int().min(1).max(50).default(3),
+  DELIVERY_LEASE_MS: z.coerce.number().int().min(5_000).max(300_000).default(60_000),
+  ENDPOINT_ALLOW_HTTP: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
+  ENDPOINT_ALLOW_PRIVATE_NETWORKS: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
+  SECRET_ENCRYPTION_KEYS: z.string().min(1),
+  SECRET_ENCRYPTION_ACTIVE_KEY_ID: z.coerce.number().int().positive(),
 });
 
 export type WorkerEnv = z.infer<typeof schema>;
@@ -11175,7 +11414,623 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): WorkerEnv {
     const lines = result.error.issues.map((i) => `  - ${i.path.join(".")}: ${i.message}`);
     throw new Error(`Invalid environment:\n${lines.join("\n")}`);
   }
+  if (result.data.NODE_ENV === "production" && (result.data.ENDPOINT_ALLOW_HTTP || result.data.ENDPOINT_ALLOW_PRIVATE_NETWORKS)) {
+    throw new Error("ENDPOINT_ALLOW_HTTP and ENDPOINT_ALLOW_PRIVATE_NETWORKS must be false in production");
+  }
   return result.data;
+}
+
+
+================================================
+FILE: apps/worker/src/delivery/concurrency-cap.ts
+================================================
+import type { Redis } from "ioredis";
+
+const ACQUIRE_LUA = `
+local current = tonumber(redis.call('GET', KEYS[1]) or '0')
+if current >= tonumber(ARGV[1]) then return 0 end
+redis.call('INCR', KEYS[1])
+redis.call('EXPIRE', KEYS[1], ARGV[2])
+return 1
+`;
+
+const RELEASE_LUA = `
+local current = tonumber(redis.call('GET', KEYS[1]) or '0')
+if current <= 1 then redis.call('DEL', KEYS[1]) return 0 end
+redis.call('DECR', KEYS[1])
+return 1
+`;
+
+export class CapExceededError extends Error {
+  constructor(readonly endpointId: string) {
+    super(`concurrency cap reached for endpoint ${endpointId}`);
+    this.name = "CapExceededError";
+  }
+}
+
+export interface ConcurrencyCap {
+  acquire(endpointId: string): Promise<() => Promise<void>>;
+}
+
+/**
+ * The TTL is a safety net for crashed workers. It must exceed the longest possible
+ * send (timeout max + overhead), otherwise slots leak into the cap while still in use.
+ */
+export function createConcurrencyCap(redis: Redis, cap: number, ttlSeconds: number): ConcurrencyCap {
+  return {
+    async acquire(endpointId) {
+      const key = `cap:endpoint:${endpointId}`;
+      const granted = await redis.eval(ACQUIRE_LUA, 1, key, String(cap), String(ttlSeconds));
+      if (granted !== 1) throw new CapExceededError(endpointId);
+      let released = false;
+      return async () => {
+        if (released) return;
+        released = true;
+        await redis.eval(RELEASE_LUA, 1, key);
+      };
+    },
+  };
+}
+
+
+================================================
+FILE: apps/worker/src/delivery/processor.ts
+================================================
+import type { DbClient } from "@whk/db";
+import { classify, signPayload, type Classification } from "@whk/domain";
+import type { Logger } from "@whk/observability";
+import type { DeliveryJobData } from "@whk/queue";
+import { send } from "./sender";
+import type { Dispatcher } from "undici";
+import { decryptSecret, type KeyRing } from "./secret-crypto";
+
+export interface ProcessorDeps {
+  db: DbClient;
+  logger: Logger;
+  dispatcher: Dispatcher;
+  keyRing: KeyRing;
+  leaseMs: number;
+  now: () => Date;
+  concurrency: { acquire: (endpointId: string) => Promise<() => Promise<void>> };
+  rescheduleDelayMs: number;
+  enqueueDelayed: (deliveryId: string, delayMs: number) => Promise<void>;
+}
+
+interface ClaimedDelivery  {
+  id: string;
+  eventId: string;
+  endpointId: string;
+  attemptCount: number;
+};
+
+export function createProcessor(d: ProcessorDeps) {
+  return async (job: { data: DeliveryJobData }): Promise<void> => {
+    const deliveryId = job.data.deliveryId;
+
+    // 1. Claim. If nothing matches, another worker owns it or it's already terminal.
+    const claimed = await claim(d, deliveryId);
+    if (!claimed) {
+      d.logger.debug({ deliveryId }, "claim missed; skipping");
+      return;
+    }
+
+    // 2. Endpoint state. Paused or disabled endpoints are rescheduled without consuming budget.
+    const endpoint = await d.db.endpoint.findUnique({
+      where: { id: claimed.endpointId },
+      include: { secrets: { where: { OR: [{ expiresAt: null }, { expiresAt: { gt: d.now() } }] } } },
+    });
+    if (!endpoint) {
+      await markDead(d, claimed.id, "endpoint_deleted", false);
+      return;
+    }
+    if (endpoint.status !== "active") {
+      await releaseToPending(d, claimed.id, d.now(), /* consumeBudget */ false);
+      return;
+    }
+
+    // 3. Per-endpoint concurrency. Release-and-reschedule instead of holding a slot.
+    const release = await d.concurrency.acquire(endpoint.id).catch(() => null);
+    if (!release) {
+      await releaseToPending(d, claimed.id, new Date(d.now().getTime() + d.rescheduleDelayMs), false);
+      await d.enqueueDelayed(claimed.id, d.rescheduleDelayMs);
+      return;
+    }
+
+    try {
+      await attempt(d, claimed, endpoint);
+    } finally {
+      await release();
+    }
+  };
+}
+
+async function claim(d: ProcessorDeps, deliveryId: string): Promise<ClaimedDelivery | null> {
+  const now = d.now();
+  const lockedUntil = new Date(now.getTime() + d.leaseMs);
+  const rows = await d.db.$queryRaw<
+    { id: string; event_id: string; endpoint_id: string; attempt_count: number }[]
+  >`
+    UPDATE deliveries
+    SET status = 'in_flight', locked_until = ${lockedUntil}, updated_at = now()
+    WHERE id = ${deliveryId} AND status = 'pending' AND next_attempt_at <= ${now}
+    RETURNING id, event_id, endpoint_id, attempt_count
+  `;
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    id: row.id,
+    eventId: row.event_id,
+    endpointId: row.endpoint_id,
+    attemptCount: row.attempt_count,
+  };
+}
+
+async function attempt(
+  d: ProcessorDeps,
+  claimed: ClaimedDelivery,
+  endpoint: { id: string; url: string; timeoutMs: number; secrets: { id: string; version: number; ciphertext: string }[] },
+): Promise<void> {
+  const event = await d.db.event.findUniqueOrThrow({ where: { id: claimed.eventId } });
+  const body = JSON.stringify({ id: event.id, type: event.type, data: event.payload, createdAt: event.createdAt });
+
+  const plaintextSecrets = endpoint.secrets.map((s) =>
+    decryptSecret(d.keyRing, s.ciphertext, `endpoint-secret:${endpoint.id}`),
+  );
+
+  const nowSec = Math.floor(d.now().getTime() / 1000);
+  const headers = signPayload({
+    messageId: claimed.id,
+    timestampSeconds: nowSec,
+    body,
+    secrets: plaintextSecrets,
+  });
+
+  const result = await send({
+    url: endpoint.url,
+    headers,
+    body,
+    timeoutMs: endpoint.timeoutMs,
+    dispatcher: d.dispatcher,
+    now: d.now,
+  });
+
+  const attemptNo = claimed.attemptCount + 1;
+  await d.db.deliveryAttempt.create({
+    data: {
+      deliveryId: claimed.id,
+      attemptNo,
+      statusCode: result.outcome.kind === "response" ? result.outcome.status : null,
+      latencyMs: result.latencyMs,
+      responseBody: result.responseBody,
+      errorType: result.outcome.kind === "response" ? null : result.outcome.kind,
+    },
+  });
+
+  const decision: Classification = classify(result.outcome);
+  await applyDecision(d, claimed, attemptNo, endpoint.id, decision);
+}
+
+async function applyDecision(
+  d: ProcessorDeps,
+  claimed: ClaimedDelivery,
+  attemptNo: number,
+  endpointId: string,
+  decision: Classification,
+): Promise<void> {
+  switch (decision.action) {
+    case "succeeded":
+      await d.db.delivery.update({
+        where: { id: claimed.id },
+        data: { status: "succeeded", attemptCount: attemptNo, lockedUntil: null },
+      });
+      return;
+
+    case "retry": {
+      // Retry scheduling is completed in Phase 5. Phase 4 marks the row pending with a fixed
+      // short delay so the flow is end-to-end testable; jittered backoff replaces this.
+      const delayMs = (decision.retryAfterSeconds ?? 1) * 1000;
+      const nextAt = new Date(d.now().getTime() + delayMs);
+      await d.db.delivery.update({
+        where: { id: claimed.id },
+        data: { status: "pending", attemptCount: attemptNo, nextAttemptAt: nextAt, lockedUntil: null },
+      });
+      await d.enqueueDelayed(claimed.id, delayMs);
+      return;
+    }
+
+    case "dead":
+      await markDead(d, claimed.id, decision.reason, decision.disableEndpoint, attemptNo);
+      if (decision.disableEndpoint) {
+        await d.db.endpoint.updateMany({
+          where: { id: endpointId, status: "active" },
+          data: { status: "disabled" },
+        });
+      }
+      return;
+
+    case "failure_redirect":
+      await markDead(d, claimed.id, "redirect_not_followed", false, attemptNo);
+      return;
+
+    default:
+      throw new Error("unreachable classification");
+  }
+}
+
+async function markDead(
+  d: ProcessorDeps,
+  id: string,
+  reason: string,
+  _disableEndpoint: boolean,
+  attemptNo?: number,
+): Promise<void> {
+  await d.db.delivery.update({
+    where: { id },
+    data: {
+      status: "dead",
+      deadReason: reason,
+      deadAt: d.now(),
+      lockedUntil: null,
+      ...(attemptNo !== undefined && { attemptCount: attemptNo }),
+    },
+  });
+}
+
+async function releaseToPending(
+  d: ProcessorDeps,
+  id: string,
+  nextAt: Date,
+  consumeBudget: boolean,
+): Promise<void> {
+  await d.db.delivery.update({
+    where: { id },
+    data: {
+      status: "pending",
+      nextAttemptAt: nextAt,
+      lockedUntil: null,
+      ...(consumeBudget ? { attemptCount: { increment: 1 } } : {}),
+    },
+  });
+}
+
+
+================================================
+FILE: apps/worker/src/delivery/secret-crypto.ts
+================================================
+import { createDecipheriv } from "node:crypto";
+
+export interface KeyRing {
+  readonly keys: ReadonlyMap<number, Buffer>;
+}
+
+const ALGORITHM = "aes-256-gcm";
+const TAG_BYTES = 16;
+
+export function decryptSecret(ring: KeyRing, token: string, aad: string): string {
+  const parts = token.split(":");
+  if (parts.length !== 5 || parts[0] !== "v1") throw new Error("malformed secret envelope");
+  const [, keyIdStr, ivB64, tagB64, ctB64] = parts as [string, string, string, string, string];
+
+  const key = ring.keys.get(Number(keyIdStr));
+  if (!key) throw new Error(`unknown encryption key id ${keyIdStr}`);
+
+  const decipher = createDecipheriv(ALGORITHM, key, Buffer.from(ivB64, "base64url"), {
+    authTagLength: TAG_BYTES,
+  });
+  decipher.setAAD(Buffer.from(aad, "utf8"));
+  decipher.setAuthTag(Buffer.from(tagB64, "base64url"));
+  return Buffer.concat([decipher.update(Buffer.from(ctB64, "base64url")), decipher.final()]).toString("utf8");
+}
+
+export function loadKeyRing(spec: string): KeyRing {
+  const keys = new Map<number, Buffer>();
+  for (const entry of spec.split(",").map((s) => s.trim()).filter(Boolean)) {
+    const sep = entry.indexOf(":");
+    const id = Number(entry.slice(0, sep));
+    const key = Buffer.from(entry.slice(sep + 1), "base64");
+    if (!Number.isInteger(id) || key.length !== 32) throw new Error("invalid key ring entry");
+    keys.set(id, key);
+  }
+  return { keys };
+}
+
+
+================================================
+FILE: apps/worker/src/delivery/sender.ts
+================================================
+import { request, type Dispatcher } from "undici";
+import { parseRetryAfter, type TransportOutcome } from "@whk/domain";
+import { BlockedAddressError } from "./ssrf-agent";
+
+export const MAX_RESPONSE_BYTES = 4_096;
+
+export interface SendInput<THeaders extends object = Record<string, string>> {
+  url: string;
+  headers: THeaders;
+  body: string;
+  timeoutMs: number;
+  dispatcher: Dispatcher;
+  now: () => Date;
+}
+
+/**
+ * Uses undici.request(), which does not follow redirects.
+ * Caps the response body.
+ * Maps every transport failure to a TransportOutcome;
+ * never throws for expected failures.
+ */
+export async function send<THeaders extends object>(
+  input: SendInput<THeaders>,
+): Promise<{ outcome: TransportOutcome; responseBody: string | null; latencyMs: number }> {
+  const started = Date.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    controller.abort();
+  }, input.timeoutMs);
+
+  try {
+    const res = await request(input.url, {
+      method: "POST",
+      headers: { ...input.headers, "content-type": "application/json" },
+      body: input.body,
+      dispatcher: input.dispatcher,
+      signal: controller.signal,
+      headersTimeout: input.timeoutMs,
+      bodyTimeout: input.timeoutMs,
+    });
+
+    const text = await readCapped(res.body, MAX_RESPONSE_BYTES);
+    const retryAfter = parseRetryAfter(
+      headerValue(res.headers["retry-after"]),
+      input.now(),
+    );
+    return {
+      outcome: {
+        kind: "response",
+        status: res.statusCode,
+        retryAfterSeconds: retryAfter,
+      },
+      responseBody: text.body,
+      latencyMs: Date.now() - started,
+    };
+  } catch (err) {
+    return { outcome: mapError(err), responseBody: null, latencyMs: Date.now() - started };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function headerValue(v: string | string[] | undefined): string | undefined {
+  if (v === undefined) return undefined;
+  return Array.isArray(v) ? v[0] : v;
+}
+
+async function readCapped(
+  body: Dispatcher.ResponseData["body"],
+  maxBytes: number,
+): Promise<{ body: string; truncated: boolean }> {
+  let total = 0;
+  const chunks: Buffer[] = [];
+  let truncated = false;
+  for await (const chunk of body) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
+    if (total + buf.length > maxBytes) {
+      chunks.push(buf.subarray(0, Math.max(0, maxBytes - total)));
+      truncated = true;
+      break;
+    }
+    chunks.push(buf);
+    total += buf.length;
+  }
+  return { body: Buffer.concat(chunks).toString("utf8"), truncated };
+}
+
+function mapError(err: unknown): TransportOutcome {
+  if (err instanceof BlockedAddressError) return { kind: "blocked_address" };
+  if (err instanceof Error) {
+    if (err.name === "AbortError" || err.name === "TimeoutError") return { kind: "timeout" };
+    const code = (err as NodeJS.ErrnoException).code ?? err.name;
+    return { kind: "network_error", code };
+  }
+  return { kind: "network_error", code: "unknown" };
+}
+
+
+================================================
+FILE: apps/worker/src/delivery/ssrf-agent.ts
+================================================
+import dns from "node:dns";
+import { Agent, type Dispatcher } from "undici";
+import { isPublicIp } from "@whk/domain";
+
+export class BlockedAddressError extends Error {
+  constructor(readonly address: string) {
+    super(`connect to blocked address ${address}`);
+    this.name = "BlockedAddressError";
+  }
+}
+
+export interface SsrfAgentOptions {
+  allowPrivateNetworks: boolean;
+  connectTimeoutMs: number;
+}
+
+/**
+ * Undici calls this lookup for every connection. We validate each resolved address
+ * before handing it to the socket, so a hostname that re-resolves to a private IP
+ * between registration and delivery is rejected at connect time.
+ */
+export function createSsrfAgent(opts: SsrfAgentOptions): Dispatcher {
+  return new Agent({
+    connectTimeout: opts.connectTimeoutMs,
+    connect: {
+      lookup: (hostname, options, callback) => {
+        dns.lookup(hostname, { ...options, all: true, order: "verbatim" }, (err, addresses) => {
+          if (err) {
+            callback(err, "", 4);
+            return;
+          }
+          const list = Array.isArray(addresses) ? addresses : [];
+          if (!opts.allowPrivateNetworks) {
+            const blocked = list.find((a) => !isPublicIp(a.address));
+            if (blocked) {
+              callback(new BlockedAddressError(blocked.address), "", 4);
+              return;
+            }
+          }
+          const first = list[0];
+          if (!first) {
+            callback(new Error("no addresses"), "", 4);
+            return;
+          }
+          callback(null, first.address, first.family);
+        });
+      },
+    },
+  });
+}
+
+
+================================================
+FILE: apps/worker/src/fanout/fanout.service.ts
+================================================
+import { deliveryDedupeKey, type DbClient, type TxClient } from "@whk/db";
+import { endpointWantsEvent } from "@whk/domain";
+import type { Logger } from "@whk/observability";
+import { claimOutboxBatch, type ClaimedOutboxRow } from "./outbox-poller";
+
+export type EnqueueFn = (deliveryId: string) => Promise<void>;
+
+export interface FanoutDeps {
+  db: DbClient;
+  logger: Logger;
+  enqueue: EnqueueFn;
+  batchSize: number;
+  maxAttempts: number;
+}
+
+interface EventPayloadShape {
+  projectId: string;
+  type: string;
+}
+
+function isEventPayload(v: unknown): v is EventPayloadShape {
+  if (typeof v !== "object" || v === null) return false;
+  const r = v as Record<string, unknown>;
+  return typeof r.projectId === "string" && typeof r.type === "string";
+}
+
+export class FanoutService {
+  constructor(private readonly d: FanoutDeps) {}
+
+  /** Returns the number of outbox rows processed in this batch. */
+  async runOnce(): Promise<number> {
+    const toEnqueue: string[] = [];
+
+    const processed = await claimOutboxBatch(
+      this.d.db,
+      this.d.batchSize,
+      this.d.maxAttempts,
+      async (tx, rows) => {
+        for (const row of rows) {
+          await this.fanOutRow(tx, row, toEnqueue);
+        }
+      },
+    );
+
+    // After commit only. A crash here leaves pending rows with no job; the reconciler closes it.
+    for (const deliveryId of toEnqueue) {
+      try {
+        await this.d.enqueue(deliveryId);
+      } catch (err) {
+        this.d.logger.error({ err, deliveryId }, "enqueue failed; reconciler will recover");
+      }
+    }
+    return processed;
+  }
+
+  private async fanOutRow(tx: TxClient, row: ClaimedOutboxRow, out: string[]): Promise<void> {
+    if (!isEventPayload(row.payload)) {
+      await this.markFailed(tx, row.id, "malformed outbox payload");
+      return;
+    }
+
+    const endpoints = await tx.endpoint.findMany({
+      where: { projectId: row.payload.projectId, status: "active" },
+      select: { id: true, eventTypes: true },
+    });
+
+    const eventType = row.payload.type;
+    const matched = endpoints.filter((e) => endpointWantsEvent(e.eventTypes, eventType));
+
+    for (const endpoint of matched) {
+      const dedupeKey = deliveryDedupeKey(row.eventId, endpoint.id);
+      const inserted = await tx.$queryRaw<{ id: string }[]>`
+        INSERT INTO deliveries (id, event_id, endpoint_id, dedupe_key, status,
+                                attempt_count, next_attempt_at, created_at, updated_at)
+        VALUES (gen_random_uuid()::text, ${row.eventId}, ${endpoint.id}, ${dedupeKey},
+                'pending', 0, now(), now(), now())
+        ON CONFLICT (dedupe_key) DO NOTHING
+        RETURNING id
+      `;
+      const created = inserted[0];
+      if (created) out.push(created.id);
+    }
+
+    await tx.outboxMessage.update({
+      where: { id: row.id },
+      data: { status: "published", publishedAt: new Date() },
+    });
+  }
+
+  private async markFailed(tx: TxClient, id: string, reason: string): Promise<void> {
+    await tx.outboxMessage.update({
+      where: { id },
+      data: { status: "failed", lastError: reason, attempts: { increment: 1 } },
+    });
+  }
+}
+
+
+
+================================================
+FILE: apps/worker/src/fanout/outbox-poller.ts
+================================================
+import type { DbClient, TxClient } from "@whk/db";
+
+export interface ClaimedOutboxRow {
+  id: string;
+  eventId: string;
+  topic: string;
+  key: string;
+  payload: unknown;
+  attempts: number;
+}
+
+export type ClaimWork = (tx: TxClient, rows: readonly ClaimedOutboxRow[]) => Promise<void>;
+
+export async function claimOutboxBatch(
+  db: DbClient,
+  batchSize: number,
+  maxAttempts: number,
+  work: ClaimWork,
+): Promise<number> {
+  return db.$transaction(
+    async (tx) => {
+      const rows = await tx.$queryRaw<ClaimedOutboxRow[]>`
+        SELECT id, event_id AS "eventId", topic, key, payload, attempts
+        FROM outbox_messages
+        WHERE status = 'pending' AND attempts < ${maxAttempts}
+        ORDER BY created_at
+        LIMIT ${batchSize}
+        FOR UPDATE SKIP LOCKED
+      `;
+      if (rows.length === 0) return 0;
+      await work(tx, rows);
+      return rows.length;
+    },
+    { maxWait: 2_000, timeout: 15_000 },
+  );
 }
 
 
@@ -11183,11 +12038,67 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): WorkerEnv {
 ================================================
 FILE: apps/worker/src/roles/delivery.role.ts
 ================================================
-import { startStubRole } from "./stub-role";
-import type { RoleStarter } from "./types";
+import { Redis } from "ioredis";
+import type { Dispatcher } from "undici";
+import { createPrismaClient } from "@whk/db";
+import { createDeliveryQueue, createDeliveryWorker, enqueueDelivery } from "@whk/queue";
+import { createProcessor } from "../delivery/processor";
+import { createSsrfAgent } from "../delivery/ssrf-agent";
+import { createConcurrencyCap } from "../delivery/concurrency-cap";
+import { loadKeyRing } from "../delivery/secret-crypto";
+import type { RoleContext, RoleHandle } from "./types";
 
-export const startDeliveryRole: RoleStarter = (ctx) => startStubRole("delivery", ctx);
+export  function startDeliveryRole(ctx: RoleContext): Promise<RoleHandle> {
+  const { env, logger } = ctx;
+  const db = createPrismaClient(env.DATABASE_URL);
+  const redisFactory = () => new Redis(env.REDIS_URL, { maxRetriesPerRequest: null });
+  const redis = redisFactory();
 
+  const queue = createDeliveryQueue(redisFactory);
+  const keyRing = loadKeyRing(env.SECRET_ENCRYPTION_KEYS);
+  const dispatcher: Dispatcher = createSsrfAgent({
+    allowPrivateNetworks: env.ENDPOINT_ALLOW_PRIVATE_NETWORKS,
+    connectTimeoutMs: 5_000,
+  });
+  const cap = createConcurrencyCap(redis, env.PER_ENDPOINT_CONCURRENCY, 120);
+
+  const processor = createProcessor({
+    db,
+    logger,
+    dispatcher,
+    keyRing,
+    leaseMs: env.DELIVERY_LEASE_MS,
+    now: () => new Date(),
+    concurrency: cap,
+    rescheduleDelayMs: 2_000,
+    enqueueDelayed: async (deliveryId, delayMs) => {
+      await queue.add("deliver", { deliveryId }, { jobId: `${deliveryId}:${String(Date.now())}`, delay: delayMs });
+    },
+  });
+
+  const worker = createDeliveryWorker(redisFactory, processor, {
+    concurrency: env.WORKER_CONCURRENCY,
+    lockDuration: env.DELIVERY_LEASE_MS,
+    stalledInterval: 30_000,
+    maxStalledCount: 1,
+  });
+
+  worker.on("failed", (job, err) => {
+    logger.error({ err, deliveryId: job?.data.deliveryId }, "delivery job failed");
+  });
+
+  return Promise.resolve({
+    stop: async (): Promise<void> => {
+      await worker.close();
+      await queue.close();
+      await dispatcher.close();
+      await redis.quit();
+      await db.$disconnect();
+    },
+  });
+}
+
+export { enqueueDelivery };
 
 
 ================================================
@@ -11214,7 +12125,6 @@ export const ROLE_STARTERS: Record<RoleName, RoleStarter> = {
   delivery: startDeliveryRole,
   maintenance: startMaintenanceRole,
 };
-
 
 
 ================================================
@@ -11336,6 +12246,53 @@ describe("parseRoles", () => {
   });
 });
 
+
+
+================================================
+FILE: apps/worker/test/unit/processor.test.ts
+================================================
+import { describe, expect, it, vi } from "vitest";
+import { createProcessor } from "../../src/delivery/processor";
+
+function fakeDb(claimRows: unknown[][]) {
+  let call = 0;
+  return {
+    $queryRaw: vi.fn(() => Promise.resolve(claimRows[call++] ?? [])),
+    endpoint: {
+      findUnique: vi.fn(() =>
+        Promise.resolve({ id: "e1", url: "https://x.example", timeoutMs: 1000, status: "active", secrets: [] }),
+      ),
+      updateMany: vi.fn(() => Promise.resolve({ count: 1 })),
+    },
+    event: { findUniqueOrThrow: vi.fn(() => Promise.resolve({ id: "ev", type: "t", payload: {}, createdAt: new Date() })) },
+    deliveryAttempt: { create: vi.fn(() => Promise.resolve({})) },
+    delivery: { update: vi.fn(() => Promise.resolve({})) },
+  };
+}
+
+const logger = { debug: vi.fn(), info: vi.fn(), error: vi.fn(), warn: vi.fn() } as never;
+
+describe("delivery processor claim guard", () => {
+  it("skips the send when the claim matches no row (redelivered job)", async () => {
+    const db = fakeDb([[]]);
+    const processor = createProcessor({
+      db: db as never,
+      logger,
+      dispatcher: {} as never,
+      keyRing: { keys: new Map() },
+      leaseMs: 60_000,
+      now: () => new Date(),
+      concurrency: { acquire: vi.fn() as never },
+      rescheduleDelayMs: 2000,
+      enqueueDelayed: vi.fn(() => Promise.resolve()),
+    });
+
+    await processor({ data: { deliveryId: "d1" } });
+
+    expect(db.endpoint.findUnique).not.toHaveBeenCalled();
+    expect(db.delivery.update).not.toHaveBeenCalled();
+  });
+});
 
 
 ================================================
@@ -11741,6 +12698,10 @@ export function isUniqueViolation(err: unknown): boolean {
   return err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002";
 }
 
+export function deliveryDedupeKey(eventId: string, endpointId: string): string {
+  return `${eventId}:${endpointId}`;
+}
+
 
 
 ================================================
@@ -11805,6 +12766,79 @@ export function assertNever(value: never, message?: string): never {
   throw new Error(message ?? `Unexpected value: ${JSON.stringify(value)}`);
 }
 
+
+
+================================================
+FILE: packages/domain/src/classify.ts
+================================================
+import { assertNever } from "./assert-never";
+
+export type TransportOutcome =
+  | { kind: "response"; status: number; retryAfterSeconds: number | null }
+  | { kind: "timeout" }
+  | { kind: "network_error"; code: string }
+  | { kind: "blocked_address" }
+  | { kind: "body_too_large" };
+
+export type Classification =
+  | { action: "succeeded" }
+  | { action: "retry"; reason: string; retryAfterSeconds: number | null }
+  | { action: "dead"; reason: string; disableEndpoint: boolean }
+  | { action: "failure_redirect" };
+
+export function classify(outcome: TransportOutcome): Classification {
+  switch (outcome.kind) {
+    case "timeout":
+      return { action: "retry", reason: "timeout", retryAfterSeconds: null };
+    case "network_error":
+      return { action: "retry", reason: `network:${outcome.code}`, retryAfterSeconds: null };
+    case "blocked_address":
+      // Blocked at connect time (DNS rebinding defence). Not retryable: the target is unsafe.
+      return { action: "dead", reason: "blocked_address", disableEndpoint: false };
+    case "body_too_large":
+      return { action: "dead", reason: "response_body_too_large", disableEndpoint: false };
+    case "response":
+      return classifyStatus(outcome.status, outcome.retryAfterSeconds);
+    default:
+      return assertNever(outcome);
+  }
+}
+
+function classifyStatus(status: number, retryAfterSeconds: number | null): Classification {
+  if (status >= 200 && status <= 299) return { action: "succeeded" };
+
+  if (status >= 300 && status <= 399) {
+    return { action: "failure_redirect" };
+  }
+
+  if (status === 410) {
+    return { action: "dead", reason: "gone", disableEndpoint: true };
+  }
+
+  if (status === 408 || status === 425 || status === 429 || status >= 500) {
+    return { action: "retry", reason: `http_${String(status)}`, retryAfterSeconds };
+  }
+
+  if (status >= 400 && status <= 499) {
+    return { action: "dead", reason: `http_${String(status)}`, disableEndpoint: false };
+  }
+
+  return { action: "dead", reason: `unexpected_status_${String(status)}`, disableEndpoint: false };
+}
+
+/** Parses Retry-After as delta-seconds or HTTP-date. Returns null when unusable. */
+export function parseRetryAfter(value: string | undefined, now: Date): number | null {
+  if (value === undefined) return null;
+  const trimmed = value.trim();
+  if (/^\d+$/.test(trimmed)) {
+    const n = Number(trimmed);
+    return Number.isSafeInteger(n) ? n : null;
+  }
+  const at = Date.parse(trimmed);
+  if (Number.isNaN(at)) return null;
+  const seconds = Math.ceil((at - now.getTime()) / 1000);
+  return Math.max(0, seconds);
+}
 
 
 ================================================
@@ -11909,6 +12943,8 @@ export {
 export { canonicalJson, hashPayload } from "./payload-hash.js";
 export { endpointWantsEvent, matchesEventType } from "./event-type-match.js";
 
+export * from "./classify";
+export * from "./signing";
 
 
 ================================================
@@ -11930,6 +12966,92 @@ export function hashPayload(value: unknown): string {
   return createHash("sha256").update(canonicalJson(value)).digest("hex");
 }
 
+
+
+================================================
+FILE: packages/domain/src/signing.ts
+================================================
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+export interface SignedHeaders {
+  "webhook-id": string;
+  "webhook-timestamp": string;
+  "webhook-signature": string;
+}
+
+const SECRET_PREFIX = "whsec_";
+export const DEFAULT_TOLERANCE_SECONDS = 5 * 60;
+
+/** The secret is "whsec_" + base64 of raw key bytes. Strip the prefix before HMAC. */
+export function decodeSigningSecret(secret: string): Buffer {
+  if (!secret.startsWith(SECRET_PREFIX)) {
+    throw new Error("signing secret must start with whsec_");
+  }
+  return Buffer.from(secret.slice(SECRET_PREFIX.length), "base64");
+}
+
+export function signPayload(input: {
+  messageId: string;
+  timestampSeconds: number;
+  body: string;
+  secrets: readonly string[];
+}): SignedHeaders {
+  const toSign = `${input.messageId}.${String(input.timestampSeconds)}.${input.body}`;
+  // During rotation, emit one signature per active secret. Receivers accept any match.
+  const signatures = input.secrets.map((secret) => {
+    const digest = createHmac("sha256", decodeSigningSecret(secret))
+      .update(toSign, "utf8")
+      .digest("base64");
+    return `v1,${digest}`;
+  });
+  return {
+    "webhook-id": input.messageId,
+    "webhook-timestamp": String(input.timestampSeconds),
+    "webhook-signature": signatures.join(" "),
+  };
+}
+
+export type VerifyFailure = "missing_headers" | "stale_timestamp" | "no_matching_signature";
+
+export function verifySignature(input: {
+  headers: { id: string | undefined; timestamp: string | undefined; signature: string | undefined };
+  body: string;
+  secret: string;
+  nowSeconds: number;
+  toleranceSeconds?: number;
+}): { ok: true } | { ok: false; reason: VerifyFailure } {
+  const { id, timestamp, signature } = input.headers;
+  if (id === undefined || timestamp === undefined || signature === undefined) {
+    return { ok: false, reason: "missing_headers" };
+  }
+  const ts = Number(timestamp);
+  if (!Number.isSafeInteger(ts)) return { ok: false, reason: "missing_headers" };
+  const tolerance = input.toleranceSeconds ?? DEFAULT_TOLERANCE_SECONDS;
+  if (Math.abs(input.nowSeconds - ts) > tolerance) {
+    return { ok: false, reason: "stale_timestamp" };
+  }
+
+  const expected = signPayload({
+    messageId: id,
+    timestampSeconds: ts,
+    body: input.body,
+    secrets: [input.secret],
+  })["webhook-signature"].slice("v1,".length);
+
+  const candidates = signature
+    .split(" ")
+    .filter((s) => s.startsWith("v1,"))
+    .map((s) => s.slice("v1,".length));
+
+  const expectedBuf = Buffer.from(expected, "base64");
+  for (const candidate of candidates) {
+    const candBuf = Buffer.from(candidate, "base64");
+    if (candBuf.length === expectedBuf.length && timingSafeEqual(candBuf, expectedBuf)) {
+      return { ok: true };
+    }
+  }
+  return { ok: false, reason: "no_matching_signature" };
+}
 
 
 ================================================
@@ -12181,6 +13303,87 @@ describe("assertNever", () => {
   });
 });
 
+
+
+================================================
+FILE: packages/domain/test/unit/classify.test.ts
+================================================
+import { describe, expect, it } from "vitest";
+import { classify, parseRetryAfter } from "../../src/index";
+
+describe("classify", () => {
+  it.each([200, 201, 204, 299])("%i is succeeded", (status) => {
+    expect(classify({ kind: "response", status, retryAfterSeconds: null })).toEqual({ action: "succeeded" });
+  });
+
+  it.each([408, 425, 429, 500, 503])("%i is retryable", (status) => {
+    expect(classify({ kind: "response", status, retryAfterSeconds: 7 })).toMatchObject({
+      action: "retry",
+      retryAfterSeconds: 7,
+    });
+  });
+
+  it("410 is dead and flags the endpoint for disable", () => {
+    expect(classify({ kind: "response", status: 410, retryAfterSeconds: null })).toEqual({
+      action: "dead",
+      reason: "gone",
+      disableEndpoint: true,
+    });
+  });
+
+  it.each([400, 401, 404, 422])("%i is dead without disabling", (status) => {
+    expect(classify({ kind: "response", status, retryAfterSeconds: null })).toMatchObject({
+      action: "dead",
+      disableEndpoint: false,
+    });
+  });
+
+  it.each([301, 302, 307])("%i is a non-followed redirect failure", (status) => {
+    expect(classify({ kind: "response", status, retryAfterSeconds: null })).toEqual({
+      action: "failure_redirect",
+    });
+  });
+
+  it("timeout and network errors retry", () => {
+    expect(classify({ kind: "timeout" }).action).toBe("retry");
+    expect(classify({ kind: "network_error", code: "ECONNRESET" })).toMatchObject({
+      action: "retry",
+      reason: "network:ECONNRESET",
+    });
+  });
+
+  it("blocked addresses and oversize bodies are dead", () => {
+    expect(classify({ kind: "blocked_address" }).action).toBe("dead");
+    expect(classify({ kind: "body_too_large" }).action).toBe("dead");
+  });
+
+  it("status outside 1xx-5xx is dead, not silently retried", () => {
+    expect(classify({ kind: "response", status: 999, retryAfterSeconds: null })).toMatchObject({
+      action: "dead",
+    });
+  });
+});
+
+describe("parseRetryAfter", () => {
+  const now = new Date("2026-01-01T00:00:00Z");
+
+  it("parses delta-seconds", () => {
+    expect(parseRetryAfter("30", now)).toBe(30);
+  });
+
+  it("parses an HTTP-date relative to now", () => {
+    expect(parseRetryAfter("Thu, 01 Jan 2026 00:01:00 GMT", now)).toBe(60);
+  });
+
+  it("clamps past dates to zero", () => {
+    expect(parseRetryAfter("Wed, 31 Dec 2025 23:59:00 GMT", now)).toBe(0);
+  });
+
+  it("returns null for absent or garbage values", () => {
+    expect(parseRetryAfter(undefined, now)).toBeNull();
+    expect(parseRetryAfter("soon", now)).toBeNull();
+  });
+});
 
 
 ================================================
@@ -12843,6 +14046,123 @@ describe("createLogger", () => {
 
 
 ================================================
+FILE: packages/queue/package.json
+================================================
+{
+  "name": "@whk/queue",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "typecheck": "tsc --noEmit", "test": "vitest run" },
+  "dependencies": {
+    "bullmq": "^5.0.0",
+    "ioredis": "^5.4.2",
+    "zod": "^3.24.0"
+    
+  },
+  "devDependencies": {
+    "@whk/tsconfig": "workspace:*",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}
+
+
+================================================
+FILE: packages/queue/tsconfig.json
+================================================
+{
+  "extends": "@whk/tsconfig/base.json",
+  "include": ["src", "test", "*.config.ts"]
+}
+
+
+================================================
+FILE: packages/queue/src/factory.ts
+================================================
+import { Queue, Worker, type Processor, type WorkerOptions, type QueueOptions } from "bullmq";
+import type { Redis } from "ioredis";
+import { QUEUE_NAMES } from "./names";
+import { deliveryJobSchema, type DeliveryJobData } from "./payload";
+
+/**
+ * BullMQ requires a dedicated connection for blocking commands.
+ * Callers pass a factory so each Queue/Worker gets its own connection.
+ */
+export type ConnectionFactory = () => Redis;
+
+export function createDeliveryQueue(connection: ConnectionFactory): Queue<DeliveryJobData> {
+  const opts: QueueOptions = {
+    connection: connection(),
+    defaultJobOptions: {
+      // Postgres owns retry state. BullMQ must not retry on its own.
+      attempts: 1,
+      removeOnComplete: { count: 1_000 },
+      removeOnFail: { count: 5_000 },
+    },
+  };
+  return new Queue<DeliveryJobData>(QUEUE_NAMES.delivery, opts);
+}
+
+export function enqueueDelivery(queue: Queue<DeliveryJobData>, deliveryId: string): Promise<unknown> {
+  const data = deliveryJobSchema.parse({ deliveryId });
+  // jobId = deliveryId makes enqueue idempotent: duplicate adds are no-ops.
+  return queue.add("deliver", data, { jobId: deliveryId });
+}
+
+export function createDeliveryWorker(
+  connection: ConnectionFactory,
+  processor: Processor<DeliveryJobData>,
+  opts: Pick<WorkerOptions, "concurrency" | "stalledInterval" | "maxStalledCount" | "lockDuration">,
+): Worker<DeliveryJobData> {
+  return new Worker<DeliveryJobData>(QUEUE_NAMES.delivery, processor, {
+    connection: connection(),
+    ...opts,
+  });
+}
+
+
+================================================
+FILE: packages/queue/src/index.ts
+================================================
+export { QUEUE_NAMES, type QueueName } from "./names";
+export { deliveryJobSchema, type DeliveryJobData } from "./payload";
+export {
+  createDeliveryQueue,
+  createDeliveryWorker,
+  enqueueDelivery,
+  type ConnectionFactory,
+} from "./factory";
+
+
+================================================
+FILE: packages/queue/src/names.ts
+================================================
+export const QUEUE_NAMES = {
+  delivery: "webhook-delivery",
+} as const;
+
+export type QueueName = (typeof QUEUE_NAMES)[keyof typeof QUEUE_NAMES];
+
+
+================================================
+FILE: packages/queue/src/payload.ts
+================================================
+import { z } from "zod";
+
+/**
+ * Job data is a pointer, never the payload. Postgres is the source of truth;
+ * BullMQ only carries the delivery id so a stale job cannot send stale data.
+ */
+export const deliveryJobSchema = z.object({
+  deliveryId: z.string().min(1).max(64),
+});
+
+export type DeliveryJobData = z.infer<typeof deliveryJobSchema>;
+
+
+================================================
 FILE: packages/tsconfig/base.json
 ================================================
 {
@@ -12881,6 +14201,112 @@ FILE: packages/tsconfig/package.json
   ]
 }
 
+
+
+================================================
+FILE: packages/verify-sdk/package.json
+================================================
+{
+  "name": "@whk/verify-sdk",
+  "version": "0.1.0",
+  "private": false,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "typecheck": "tsc --noEmit", "test": "vitest run" },
+  "devDependencies": {
+    "@types/node": "^22.9.0",
+    "@whk/tsconfig": "workspace:*",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}
+
+
+================================================
+FILE: packages/verify-sdk/tsconfig.json
+================================================
+{
+  "extends": "@whk/tsconfig/base.json",
+  "include": ["src", "test", "*.config.ts"],
+  "compilerOptions": {
+      "types": ["node"]
+    }
+}
+
+
+================================================
+FILE: packages/verify-sdk/src/index.ts
+================================================
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+export interface VerifyHeaders {
+  "webhook-id"?: string | undefined;
+  "webhook-timestamp"?: string | undefined;
+  "webhook-signature"?: string | undefined;
+}
+
+export interface VerifyOptions {
+  /** Maximum allowed clock skew in seconds. Default: 300. */
+  toleranceSeconds?: number;
+  /** Override for tests. Defaults to the current time. */
+  now?: () => Date;
+}
+
+export class WebhookVerificationError extends Error {
+  constructor(
+    readonly reason: "missing_headers" | "stale_timestamp" | "invalid_secret" | "no_matching_signature",
+  ) {
+    super(`webhook verification failed: ${reason}`);
+    this.name = "WebhookVerificationError";
+  }
+}
+
+const PREFIX = "whsec_";
+
+/**
+ * Throws WebhookVerificationError on failure. Returns the parsed body on success.
+ * `body` must be the raw request body string, byte-for-byte as received.
+ */
+export function verify(
+  body: string,
+  headers: VerifyHeaders,
+  secret: string,
+  options: VerifyOptions = {},
+): void {
+  const id = headers["webhook-id"];
+  const timestamp = headers["webhook-timestamp"];
+  const signature = headers["webhook-signature"];
+  if (!id || !timestamp || !signature) {
+    throw new WebhookVerificationError("missing_headers");
+  }
+
+  if (!secret.startsWith(PREFIX)) throw new WebhookVerificationError("invalid_secret");
+  const key = Buffer.from(secret.slice(PREFIX.length), "base64");
+
+  const ts = Number(timestamp);
+  if (!Number.isSafeInteger(ts)) throw new WebhookVerificationError("missing_headers");
+
+  const nowSeconds = Math.floor((options.now?.() ?? new Date()).getTime() / 1000);
+  const tolerance = options.toleranceSeconds ?? 300;
+  if (Math.abs(nowSeconds - ts) > tolerance) {
+    throw new WebhookVerificationError("stale_timestamp");
+  }
+
+  const expected = createHmac("sha256", key)
+    .update(`${id}.${timestamp}.${body}`, "utf8")
+    .digest();
+
+  for (const part of signature.split(" ")) {
+    if (!part.startsWith("v1,")) continue;
+    const candidate = Buffer.from(part.slice(3), "base64");
+    if (candidate.length === expected.length && timingSafeEqual(candidate, expected)) {
+      return;
+    }
+  }
+  throw new WebhookVerificationError("no_matching_signature");
+}
 
 
 ================================================

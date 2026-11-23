@@ -1,0 +1,7 @@
+{
+  "extends": "@whk/tsconfig/base.json",
+  "include": ["src", "test", "*.config.ts"],
+  "compilerOptions": {
+    "types": ["node"]
+  }
+}

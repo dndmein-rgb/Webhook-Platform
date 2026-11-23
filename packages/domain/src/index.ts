@@ -10,3 +10,6 @@ export {
 
 export { canonicalJson, hashPayload } from "./payload-hash.js";
 export { endpointWantsEvent, matchesEventType } from "./event-type-match.js";
+
+export * from "./classify";
+export * from "./signing";

@@ -6,7 +6,7 @@ const booleanFlag = z
   .default("false")
   .transform((v) => v === "true");
 
-const schema = z
+export const envSchema = z
   .object({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
@@ -65,14 +65,8 @@ const schema = z
     }
   });
 
-export type Env = z.infer<typeof schema>;
+export type Env = z.infer<typeof envSchema>;
 
-/** Takes the source as an argument so tests never depend on the real process.env. */
-export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
-  const result = schema.safeParse(source);
-  if (!result.success) {
-    const lines = result.error.issues.map((i) => `  - ${i.path.join(".")}: ${i.message}`);
-    throw new Error(`Invalid environment:\n${lines.join("\n")}`);
-  }
-  return result.data;
+export function loadEnv(source: NodeJS.ProcessEnv): Env {
+  return envSchema.parse(source);
 }
