@@ -1,5 +1,12 @@
 import type { DbClient } from "@whk/db";
-import { classify, signPayload, type Classification } from "@whk/domain";
+import {
+  classify,
+  DEFAULT_BACKOFF,
+  isExhausted,
+  nextDelaySeconds,
+  signPayload,
+  type Classification,
+} from "@whk/domain";
 import type { Logger } from "@whk/observability";
 import type { DeliveryJobData } from "@whk/queue";
 import { send } from "./sender";
@@ -15,7 +22,13 @@ export interface ProcessorDeps {
   now: () => Date;
   concurrency: { acquire: (endpointId: string) => Promise<() => Promise<void>> };
   rescheduleDelayMs: number;
-  enqueueDelayed: (deliveryId: string, delayMs: number) => Promise<void>;
+  enqueueDelayed: (
+    deliveryId: string,
+    attemptNo: number,
+    delayMs: number,
+    tag?: string,
+  ) => Promise<void>;
+  random?: () => number;
 }
 
 interface ClaimedDelivery {
@@ -61,7 +74,7 @@ export function createProcessor(d: ProcessorDeps) {
         new Date(d.now().getTime() + d.rescheduleDelayMs),
         false,
       );
-      await d.enqueueDelayed(claimed.id, d.rescheduleDelayMs);
+      await d.enqueueDelayed(claimed.id, claimed.attemptCount, d.rescheduleDelayMs, "resched");
       return;
     }
 
@@ -74,14 +87,17 @@ export function createProcessor(d: ProcessorDeps) {
 }
 
 async function claim(d: ProcessorDeps, deliveryId: string): Promise<ClaimedDelivery | null> {
-  const now = d.now();
-  const lockedUntil = new Date(now.getTime() + d.leaseMs);
+  const lockedUntil = new Date(d.now().getTime() + d.leaseMs);
   const rows = await d.db.$queryRaw<
     { id: string; event_id: string; endpoint_id: string; attempt_count: number }[]
   >`
     UPDATE deliveries
-    SET status = 'in_flight', locked_until = ${lockedUntil}, updated_at = now()
-    WHERE id = ${deliveryId} AND status = 'pending' AND next_attempt_at <= ${now}
+    SET status = 'in_flight',
+        locked_until = ${lockedUntil},
+        updated_at = now()
+    WHERE id = ${deliveryId}
+      AND status = 'pending'
+      AND next_attempt_at <= now()
     RETURNING id, event_id, endpoint_id, attempt_count
   `;
   const row = rows[0];
@@ -165,9 +181,18 @@ async function applyDecision(
       return;
 
     case "retry": {
-      // Retry scheduling is completed in Phase 5. Phase 4 marks the row pending with a fixed
-      // short delay so the flow is end-to-end testable; jittered backoff replaces this.
-      const delayMs = (decision.retryAfterSeconds ?? 1) * 1000;
+      if (isExhausted(attemptNo, DEFAULT_BACKOFF)) {
+        await markDead(d, claimed.id, `exhausted:${decision.reason}`, false, attemptNo);
+        return;
+      }
+      const delaySeconds =
+        decision.retryAfterSeconds !== null
+          ? Math.max(
+              decision.retryAfterSeconds,
+              nextDelaySeconds(attemptNo, DEFAULT_BACKOFF, d.random),
+            )
+          : nextDelaySeconds(attemptNo, DEFAULT_BACKOFF, d.random);
+      const delayMs = delaySeconds * 1000;
       const nextAt = new Date(d.now().getTime() + delayMs);
       await d.db.delivery.update({
         where: { id: claimed.id },
@@ -178,7 +203,7 @@ async function applyDecision(
           lockedUntil: null,
         },
       });
-      await d.enqueueDelayed(claimed.id, delayMs);
+      await d.enqueueDelayed(claimed.id, attemptNo, delayMs);
       return;
     }
 

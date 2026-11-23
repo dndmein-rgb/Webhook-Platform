@@ -13,3 +13,5 @@ export { endpointWantsEvent, matchesEventType } from "./event-type-match.js";
 
 export * from "./classify";
 export * from "./signing";
+
+export * from "./backoff";

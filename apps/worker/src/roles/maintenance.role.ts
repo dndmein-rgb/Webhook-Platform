@@ -1,4 +1,39 @@
-import { startStubRole } from "./stub-role";
-import type { RoleStarter } from "./types";
+import { Redis } from "ioredis";
+import { createPrismaClient } from "@whk/db";
+import { createDeliveryQueue } from "@whk/queue";
+import { reapExpiredLeases } from "../maintenance/reaper";
+import { reconcileOnce } from "../maintenance/reconciler";
+import type { RoleContext, RoleHandle } from "./types";
 
-export const startMaintenanceRole: RoleStarter = (ctx) => startStubRole("maintenance", ctx);
+const RECONCILE_MS = 15_000;
+const REAP_MS = 30_000;
+
+export function startMaintenanceRole(ctx: RoleContext): Promise<RoleHandle> {
+  const { env, logger } = ctx;
+  const db = createPrismaClient(env.DATABASE_URL);
+  const redisFactory = () => new Redis(env.REDIS_URL, { maxRetriesPerRequest: null });
+  const queue = createDeliveryQueue(redisFactory);
+
+  const timers: NodeJS.Timeout[] = [];
+
+  const every = (ms: number, fn: () => Promise<unknown>, name: string) => {
+    const tick = () => {
+      fn().catch((err: unknown) => {
+        logger.error({ err, job: name }, "maintenance job failed");
+      });
+    };
+    tick();
+    timers.push(setInterval(tick, ms));
+  };
+
+  every(REAP_MS, () => reapExpiredLeases({ db, logger, now: () => new Date() }), "reaper");
+  every(RECONCILE_MS, () => reconcileOnce({ db, logger, queue, batchSize: 200 }), "reconciler");
+
+  return Promise.resolve({
+    stop: async (): Promise<void> => {
+      for (const t of timers) clearInterval(t);
+      await queue.close();
+      await db.$disconnect();
+    },
+  });
+}

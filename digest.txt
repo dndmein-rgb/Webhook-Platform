@@ -123,6 +123,9 @@ Directory structure:
     │       │   ├── fanout/
     │       │   │   ├── fanout.service.ts
     │       │   │   └── outbox-poller.ts
+    │       │   ├── maintenance/
+    │       │   │   ├── reaper.ts
+    │       │   │   └── reconciler.ts
     │       │   └── roles/
     │       │       ├── delivery.role.ts
     │       │       ├── fanout.role.ts
@@ -134,7 +137,8 @@ Directory structure:
     │       └── test/
     │           └── unit/
     │               ├── parse-roles.test.ts
-    │               └── processor.test.ts
+    │               ├── processor.test.ts
+    │               └── reaper.test.ts
     ├── infra/
     │   ├── alerts/
     │   │   └── .gitkeep
@@ -161,6 +165,7 @@ Directory structure:
     │   │   ├── vitest.config.ts
     │   │   ├── src/
     │   │   │   ├── assert-never.ts
+    │   │   │   ├── backoff.ts
     │   │   │   ├── classify.ts
     │   │   │   ├── endpoint-url.ts
     │   │   │   ├── event-type-match.ts
@@ -171,6 +176,7 @@ Directory structure:
     │   │   └── test/
     │   │       └── unit/
     │   │           ├── assert-never.test.ts
+    │   │           ├── backoff.test.ts
     │   │           ├── classify.test.ts
     │   │           ├── endpoint-url.test.ts
     │   │           ├── event-type-match.test.ts
@@ -7843,7 +7849,7 @@ const booleanFlag = z
   .default("false")
   .transform((v) => v === "true");
 
-export const envSchema= z
+export const envSchema = z
   .object({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
@@ -7907,6 +7913,7 @@ export type Env = z.infer<typeof envSchema>;
 export function loadEnv(source: NodeJS.ProcessEnv): Env {
   return envSchema.parse(source);
 }
+
 
 
 ================================================
@@ -11253,18 +11260,16 @@ FILE: apps/worker/package.json
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests"
   },
-  
-    "dependencies": {
-      "@whk/db": "workspace:*",
-      "@whk/domain": "workspace:*",
-      "@whk/queue": "workspace:*",
-      "bullmq": "^5.0.0",
-      "ioredis": "^5.4.2",
-      "pino": "^9.5.0",
-      "undici": "^7.0.0",
-      "zod": "^4.1.0"
-    },
-  
+  "dependencies": {
+    "@whk/db": "workspace:*",
+    "@whk/domain": "workspace:*",
+    "@whk/queue": "workspace:*",
+    "bullmq": "^5.0.0",
+    "ioredis": "^5.4.2",
+    "pino": "^9.5.0",
+    "undici": "^7.0.0",
+    "zod": "^4.1.0"
+  },
   "devDependencies": {
     "@types/node": "^22.20.5",
     "@whk/observability": "workspace:*",
@@ -11397,7 +11402,10 @@ const schema = z.object({
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(200).default(20),
   PER_ENDPOINT_CONCURRENCY: z.coerce.number().int().min(1).max(50).default(3),
   DELIVERY_LEASE_MS: z.coerce.number().int().min(5_000).max(300_000).default(60_000),
-  ENDPOINT_ALLOW_HTTP: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
+  ENDPOINT_ALLOW_HTTP: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
   ENDPOINT_ALLOW_PRIVATE_NETWORKS: z
     .enum(["true", "false"])
     .default("false")
@@ -11414,11 +11422,17 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): WorkerEnv {
     const lines = result.error.issues.map((i) => `  - ${i.path.join(".")}: ${i.message}`);
     throw new Error(`Invalid environment:\n${lines.join("\n")}`);
   }
-  if (result.data.NODE_ENV === "production" && (result.data.ENDPOINT_ALLOW_HTTP || result.data.ENDPOINT_ALLOW_PRIVATE_NETWORKS)) {
-    throw new Error("ENDPOINT_ALLOW_HTTP and ENDPOINT_ALLOW_PRIVATE_NETWORKS must be false in production");
+  if (
+    result.data.NODE_ENV === "production" &&
+    (result.data.ENDPOINT_ALLOW_HTTP || result.data.ENDPOINT_ALLOW_PRIVATE_NETWORKS)
+  ) {
+    throw new Error(
+      "ENDPOINT_ALLOW_HTTP and ENDPOINT_ALLOW_PRIVATE_NETWORKS must be false in production",
+    );
   }
   return result.data;
 }
+
 
 
 ================================================
@@ -11456,7 +11470,11 @@ export interface ConcurrencyCap {
  * The TTL is a safety net for crashed workers. It must exceed the longest possible
  * send (timeout max + overhead), otherwise slots leak into the cap while still in use.
  */
-export function createConcurrencyCap(redis: Redis, cap: number, ttlSeconds: number): ConcurrencyCap {
+export function createConcurrencyCap(
+  redis: Redis,
+  cap: number,
+  ttlSeconds: number,
+): ConcurrencyCap {
   return {
     async acquire(endpointId) {
       const key = `cap:endpoint:${endpointId}`;
@@ -11473,11 +11491,12 @@ export function createConcurrencyCap(redis: Redis, cap: number, ttlSeconds: numb
 }
 
 
+
 ================================================
 FILE: apps/worker/src/delivery/processor.ts
 ================================================
 import type { DbClient } from "@whk/db";
-import { classify, signPayload, type Classification } from "@whk/domain";
+import { classify, DEFAULT_BACKOFF, isExhausted, nextDelaySeconds, signPayload, type Classification } from "@whk/domain";
 import type { Logger } from "@whk/observability";
 import type { DeliveryJobData } from "@whk/queue";
 import { send } from "./sender";
@@ -11493,15 +11512,16 @@ export interface ProcessorDeps {
   now: () => Date;
   concurrency: { acquire: (endpointId: string) => Promise<() => Promise<void>> };
   rescheduleDelayMs: number;
-  enqueueDelayed: (deliveryId: string, delayMs: number) => Promise<void>;
+  enqueueDelayed: (deliveryId: string, attemptNo: number, delayMs: number) => Promise<void>;
+  random?: () => number;
 }
 
-interface ClaimedDelivery  {
+interface ClaimedDelivery {
   id: string;
   eventId: string;
   endpointId: string;
   attemptCount: number;
-};
+}
 
 export function createProcessor(d: ProcessorDeps) {
   return async (job: { data: DeliveryJobData }): Promise<void> => {
@@ -11517,7 +11537,9 @@ export function createProcessor(d: ProcessorDeps) {
     // 2. Endpoint state. Paused or disabled endpoints are rescheduled without consuming budget.
     const endpoint = await d.db.endpoint.findUnique({
       where: { id: claimed.endpointId },
-      include: { secrets: { where: { OR: [{ expiresAt: null }, { expiresAt: { gt: d.now() } }] } } },
+      include: {
+        secrets: { where: { OR: [{ expiresAt: null }, { expiresAt: { gt: d.now() } }] } },
+      },
     });
     if (!endpoint) {
       await markDead(d, claimed.id, "endpoint_deleted", false);
@@ -11531,8 +11553,13 @@ export function createProcessor(d: ProcessorDeps) {
     // 3. Per-endpoint concurrency. Release-and-reschedule instead of holding a slot.
     const release = await d.concurrency.acquire(endpoint.id).catch(() => null);
     if (!release) {
-      await releaseToPending(d, claimed.id, new Date(d.now().getTime() + d.rescheduleDelayMs), false);
-      await d.enqueueDelayed(claimed.id, d.rescheduleDelayMs);
+      await releaseToPending(
+        d,
+        claimed.id,
+        new Date(d.now().getTime() + d.rescheduleDelayMs),
+        false,
+      );
+      await d.enqueueDelayed(claimed.id, claimed.attemptCount, d.rescheduleDelayMs);
       return;
     }
 
@@ -11545,14 +11572,17 @@ export function createProcessor(d: ProcessorDeps) {
 }
 
 async function claim(d: ProcessorDeps, deliveryId: string): Promise<ClaimedDelivery | null> {
-  const now = d.now();
-  const lockedUntil = new Date(now.getTime() + d.leaseMs);
+  const lockedUntil = new Date(d.now().getTime() + d.leaseMs);
   const rows = await d.db.$queryRaw<
     { id: string; event_id: string; endpoint_id: string; attempt_count: number }[]
   >`
     UPDATE deliveries
-    SET status = 'in_flight', locked_until = ${lockedUntil}, updated_at = now()
-    WHERE id = ${deliveryId} AND status = 'pending' AND next_attempt_at <= ${now}
+    SET status = 'in_flight',
+        locked_until = ${lockedUntil},
+        updated_at = now()
+    WHERE id = ${deliveryId}
+      AND status = 'pending'
+      AND next_attempt_at <= now()
     RETURNING id, event_id, endpoint_id, attempt_count
   `;
   const row = rows[0];
@@ -11568,10 +11598,20 @@ async function claim(d: ProcessorDeps, deliveryId: string): Promise<ClaimedDeliv
 async function attempt(
   d: ProcessorDeps,
   claimed: ClaimedDelivery,
-  endpoint: { id: string; url: string; timeoutMs: number; secrets: { id: string; version: number; ciphertext: string }[] },
+  endpoint: {
+    id: string;
+    url: string;
+    timeoutMs: number;
+    secrets: { id: string; version: number; ciphertext: string }[];
+  },
 ): Promise<void> {
   const event = await d.db.event.findUniqueOrThrow({ where: { id: claimed.eventId } });
-  const body = JSON.stringify({ id: event.id, type: event.type, data: event.payload, createdAt: event.createdAt });
+  const body = JSON.stringify({
+    id: event.id,
+    type: event.type,
+    data: event.payload,
+    createdAt: event.createdAt,
+  });
 
   const plaintextSecrets = endpoint.secrets.map((s) =>
     decryptSecret(d.keyRing, s.ciphertext, `endpoint-secret:${endpoint.id}`),
@@ -11625,18 +11665,29 @@ async function applyDecision(
       });
       return;
 
-    case "retry": {
-      // Retry scheduling is completed in Phase 5. Phase 4 marks the row pending with a fixed
-      // short delay so the flow is end-to-end testable; jittered backoff replaces this.
-      const delayMs = (decision.retryAfterSeconds ?? 1) * 1000;
-      const nextAt = new Date(d.now().getTime() + delayMs);
-      await d.db.delivery.update({
-        where: { id: claimed.id },
-        data: { status: "pending", attemptCount: attemptNo, nextAttemptAt: nextAt, lockedUntil: null },
-      });
-      await d.enqueueDelayed(claimed.id, delayMs);
-      return;
-    }
+      case "retry": {
+        if (isExhausted(attemptNo, DEFAULT_BACKOFF)) {
+          await markDead(d, claimed.id, `exhausted:${decision.reason}`, false, attemptNo);
+          return;
+        }
+        const delaySeconds =
+          decision.retryAfterSeconds !== null
+            ? Math.max(decision.retryAfterSeconds, nextDelaySeconds(attemptNo, DEFAULT_BACKOFF, d.random))
+            : nextDelaySeconds(attemptNo, DEFAULT_BACKOFF, d.random);
+        const delayMs = delaySeconds * 1000;
+        const nextAt = new Date(d.now().getTime() + delayMs);
+        await d.db.delivery.update({
+          where: { id: claimed.id },
+          data: {
+            status: "pending",
+            attemptCount: attemptNo,
+            nextAttemptAt: nextAt,
+            lockedUntil: null,
+          },
+        });
+        await d.enqueueDelayed(claimed.id, attemptNo, delayMs);
+        return;
+      }
 
     case "dead":
       await markDead(d, claimed.id, decision.reason, decision.disableEndpoint, attemptNo);
@@ -11694,6 +11745,7 @@ async function releaseToPending(
 }
 
 
+
 ================================================
 FILE: apps/worker/src/delivery/secret-crypto.ts
 ================================================
@@ -11719,12 +11771,18 @@ export function decryptSecret(ring: KeyRing, token: string, aad: string): string
   });
   decipher.setAAD(Buffer.from(aad, "utf8"));
   decipher.setAuthTag(Buffer.from(tagB64, "base64url"));
-  return Buffer.concat([decipher.update(Buffer.from(ctB64, "base64url")), decipher.final()]).toString("utf8");
+  return Buffer.concat([
+    decipher.update(Buffer.from(ctB64, "base64url")),
+    decipher.final(),
+  ]).toString("utf8");
 }
 
 export function loadKeyRing(spec: string): KeyRing {
   const keys = new Map<number, Buffer>();
-  for (const entry of spec.split(",").map((s) => s.trim()).filter(Boolean)) {
+  for (const entry of spec
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)) {
     const sep = entry.indexOf(":");
     const id = Number(entry.slice(0, sep));
     const key = Buffer.from(entry.slice(sep + 1), "base64");
@@ -11733,6 +11791,7 @@ export function loadKeyRing(spec: string): KeyRing {
   }
   return { keys };
 }
+
 
 
 ================================================
@@ -11780,10 +11839,7 @@ export async function send<THeaders extends object>(
     });
 
     const text = await readCapped(res.body, MAX_RESPONSE_BYTES);
-    const retryAfter = parseRetryAfter(
-      headerValue(res.headers["retry-after"]),
-      input.now(),
-    );
+    const retryAfter = parseRetryAfter(headerValue(res.headers["retry-after"]), input.now());
     return {
       outcome: {
         kind: "response",
@@ -11834,6 +11890,7 @@ function mapError(err: unknown): TransportOutcome {
   }
   return { kind: "network_error", code: "unknown" };
 }
+
 
 
 ================================================
@@ -11889,6 +11946,7 @@ export function createSsrfAgent(opts: SsrfAgentOptions): Dispatcher {
     },
   });
 }
+
 
 
 ================================================
@@ -12036,6 +12094,78 @@ export async function claimOutboxBatch(
 
 
 ================================================
+FILE: apps/worker/src/maintenance/reaper.ts
+================================================
+import type { DbClient } from "@whk/db";
+import type { Logger } from "@whk/observability";
+
+export interface ReaperDeps {
+  db: DbClient;
+  logger: Logger;
+  now: () => Date;
+}
+
+/**
+ * Resets in_flight rows whose lease has expired. A worker that died mid-send
+ * releases its row here. The claim guard prevents a double send if the old worker
+ * is merely slow and still finishes.
+ */
+export async function reapExpiredLeases(d: ReaperDeps): Promise<number> {
+  const count = await d.db.$executeRaw`
+    UPDATE deliveries
+    SET status = 'pending',
+        locked_until = NULL,
+        next_attempt_at = now(),
+        updated_at = now()
+    WHERE status = 'in_flight' AND locked_until < now()
+  `;
+  if (count > 0) d.logger.warn({ count }, "reaped expired in_flight deliveries");
+  return count;
+}
+
+
+================================================
+FILE: apps/worker/src/maintenance/reconciler.ts
+================================================
+import type { DbClient } from "@whk/db";
+import type { Logger } from "@whk/observability";
+import type { Queue } from "bullmq";
+import type { DeliveryJobData } from "@whk/queue";
+
+export interface ReconcilerDeps {
+  db: DbClient;
+  logger: Logger;
+  queue: Queue<DeliveryJobData>;
+  batchSize: number;
+}
+
+/**
+ * Re-enqueues due pending deliveries that have no live job. Safe because jobId = deliveryId:
+ * a job that already exists is a no-op. This is what makes Redis loss survivable.
+ */
+export async function reconcileOnce(d: ReconcilerDeps): Promise<number> {
+  const due = await d.db.delivery.findMany({
+    where: { status: "pending", nextAttemptAt: { lte: new Date() } },
+    select: { id: true },
+    orderBy: { nextAttemptAt: "asc" },
+    take: d.batchSize,
+  });
+
+  let enqueued = 0;
+  for (const row of due) {
+    try {
+      await d.queue.add("deliver", { deliveryId: row.id }, { jobId: row.id });
+      enqueued++;
+    } catch (err) {
+      d.logger.error({ err, deliveryId: row.id }, "reconcile enqueue failed");
+    }
+  }
+  if (enqueued > 0) d.logger.info({ enqueued }, "reconciled orphan deliveries");
+  return enqueued;
+}
+
+
+================================================
 FILE: apps/worker/src/roles/delivery.role.ts
 ================================================
 import { Redis } from "ioredis";
@@ -12048,7 +12178,7 @@ import { createConcurrencyCap } from "../delivery/concurrency-cap";
 import { loadKeyRing } from "../delivery/secret-crypto";
 import type { RoleContext, RoleHandle } from "./types";
 
-export  function startDeliveryRole(ctx: RoleContext): Promise<RoleHandle> {
+export function startDeliveryRole(ctx: RoleContext): Promise<RoleHandle> {
   const { env, logger } = ctx;
   const db = createPrismaClient(env.DATABASE_URL);
   const redisFactory = () => new Redis(env.REDIS_URL, { maxRetriesPerRequest: null });
@@ -12071,8 +12201,12 @@ export  function startDeliveryRole(ctx: RoleContext): Promise<RoleHandle> {
     now: () => new Date(),
     concurrency: cap,
     rescheduleDelayMs: 2_000,
-    enqueueDelayed: async (deliveryId, delayMs) => {
-      await queue.add("deliver", { deliveryId }, { jobId: `${deliveryId}:${String(Date.now())}`, delay: delayMs });
+    enqueueDelayed: async (deliveryId, attemptNo, delayMs) => {
+      await queue.add(
+        "deliver",
+        { deliveryId },
+        { jobId: `${deliveryId}:${String(attemptNo)}`, delay: delayMs },
+      );
     },
   });
 
@@ -12101,13 +12235,60 @@ export  function startDeliveryRole(ctx: RoleContext): Promise<RoleHandle> {
 export { enqueueDelivery };
 
 
+
 ================================================
 FILE: apps/worker/src/roles/fanout.role.ts
 ================================================
-import { startStubRole } from "./stub-role";
-import type { RoleStarter } from "./types";
+import { Redis } from "ioredis";
+import { createPrismaClient } from "@whk/db";
+import { createDeliveryQueue, enqueueDelivery } from "@whk/queue";
+import { FanoutService } from "../fanout/fanout.service";
+import type { RoleContext, RoleHandle } from "./types";
 
-export const startFanoutRole: RoleStarter = (ctx) => startStubRole("fanout", ctx);
+const IDLE_MS = 500;
+const BUSY_MS = 0;
+
+export function startFanoutRole(ctx: RoleContext): Promise<RoleHandle> {
+  const { env, logger } = ctx;
+  const db = createPrismaClient(env.DATABASE_URL);
+  const redisFactory = () => new Redis(env.REDIS_URL, { maxRetriesPerRequest: null });
+  const queue = createDeliveryQueue(redisFactory);
+
+  const service = new FanoutService({
+    db,
+    logger,
+    enqueue: (deliveryId) => enqueueDelivery(queue, deliveryId).then(() => undefined),
+    batchSize: 50,
+    maxAttempts: 5,
+  });
+
+  let running = true;
+  let timer: NodeJS.Timeout | undefined;
+
+  const loop = async (): Promise<void> => {
+    if (!running) return;
+    let wait = IDLE_MS;
+    try {
+      const processed = await service.runOnce();
+      if (processed > 0) wait = BUSY_MS; // drain backlog without sleeping
+    } catch (err) {
+      logger.error({ err }, "fanout iteration failed");
+      wait = IDLE_MS * 4; // back off on DB errors
+    }
+    timer = setTimeout(() => void loop(), wait);
+  };
+
+  void loop();
+
+  return Promise.resolve({
+    stop: async (): Promise<void> => {
+      running = false;
+      if (timer) clearTimeout(timer);
+      await queue.close();
+      await db.$disconnect();
+    },
+  });
+}
 
 
 
@@ -12127,14 +12308,49 @@ export const ROLE_STARTERS: Record<RoleName, RoleStarter> = {
 };
 
 
+
 ================================================
 FILE: apps/worker/src/roles/maintenance.role.ts
 ================================================
-import { startStubRole } from "./stub-role";
-import type { RoleStarter } from "./types";
+import { Redis } from "ioredis";
+import { createPrismaClient } from "@whk/db";
+import { createDeliveryQueue } from "@whk/queue";
+import { reapExpiredLeases } from "../maintenance/reaper";
+import { reconcileOnce } from "../maintenance/reconciler";
+import type { RoleContext, RoleHandle } from "./types";
 
-export const startMaintenanceRole: RoleStarter = (ctx) => startStubRole("maintenance", ctx);
+const RECONCILE_MS = 15_000;
+const REAP_MS = 30_000;
 
+export function startMaintenanceRole(ctx: RoleContext): Promise<RoleHandle> {
+  const { env, logger } = ctx;
+  const db = createPrismaClient(env.DATABASE_URL);
+  const redisFactory = () => new Redis(env.REDIS_URL, { maxRetriesPerRequest: null });
+  const queue = createDeliveryQueue(redisFactory);
+
+  const timers: NodeJS.Timeout[] = [];
+
+  const every = (ms: number, fn: () => Promise<unknown>, name: string) => {
+    const tick = () => {
+      fn().catch((err: unknown) => {
+        logger.error({ err, job: name }, "maintenance job failed");
+      });
+    };
+    tick();
+    timers.push(setInterval(tick, ms));
+  };
+
+  every(REAP_MS, () => reapExpiredLeases({ db, logger, now: () => new Date() }), "reaper");
+  every(RECONCILE_MS, () => reconcileOnce({ db, logger, queue, batchSize: 200 }), "reconciler");
+
+  return Promise.resolve({
+    stop: async (): Promise<void> => {
+      for (const t of timers) clearInterval(t);
+      await queue.close();
+      await db.$disconnect();
+    },
+  });
+}
 
 
 ================================================
@@ -12260,11 +12476,21 @@ function fakeDb(claimRows: unknown[][]) {
     $queryRaw: vi.fn(() => Promise.resolve(claimRows[call++] ?? [])),
     endpoint: {
       findUnique: vi.fn(() =>
-        Promise.resolve({ id: "e1", url: "https://x.example", timeoutMs: 1000, status: "active", secrets: [] }),
+        Promise.resolve({
+          id: "e1",
+          url: "https://x.example",
+          timeoutMs: 1000,
+          status: "active",
+          secrets: [],
+        }),
       ),
       updateMany: vi.fn(() => Promise.resolve({ count: 1 })),
     },
-    event: { findUniqueOrThrow: vi.fn(() => Promise.resolve({ id: "ev", type: "t", payload: {}, createdAt: new Date() })) },
+    event: {
+      findUniqueOrThrow: vi.fn(() =>
+        Promise.resolve({ id: "ev", type: "t", payload: {}, createdAt: new Date() }),
+      ),
+    },
     deliveryAttempt: { create: vi.fn(() => Promise.resolve({})) },
     delivery: { update: vi.fn(() => Promise.resolve({})) },
   };
@@ -12291,6 +12517,31 @@ describe("delivery processor claim guard", () => {
 
     expect(db.endpoint.findUnique).not.toHaveBeenCalled();
     expect(db.delivery.update).not.toHaveBeenCalled();
+  });
+});
+
+
+
+================================================
+FILE: apps/worker/test/unit/reaper.test.ts
+================================================
+import { describe, expect, it, vi } from "vitest";
+import { reapExpiredLeases } from "../../src/maintenance/reaper";
+
+describe("reapExpiredLeases", () => {
+  it("returns the number of rows reset", async () => {
+    const db = { $executeRaw: vi.fn(() => Promise.resolve(3)) };
+    const logger = { warn: vi.fn() } as never;
+    const n = await reapExpiredLeases({ db: db as never, logger, now: () => new Date() });
+    expect(n).toBe(3);
+    expect(logger).toBeDefined();
+  });
+
+  it("logs nothing when there is nothing to reap", async () => {
+    const warn = vi.fn();
+    const db = { $executeRaw: vi.fn(() => Promise.resolve(0)) };
+    await reapExpiredLeases({ db: db as never, logger: { warn } as never, now: () => new Date() });
+    expect(warn).not.toHaveBeenCalled();
   });
 });
 
@@ -12769,6 +13020,41 @@ export function assertNever(value: never, message?: string): never {
 
 
 ================================================
+FILE: packages/domain/src/backoff.ts
+================================================
+export interface BackoffPolicy {
+  baseSeconds: number;
+  capSeconds: number;
+  maxAttempts: number;
+}
+
+export const DEFAULT_BACKOFF: BackoffPolicy = {
+  baseSeconds: 30,
+  capSeconds: 6 * 3600,
+  maxAttempts: 8,
+};
+
+/**
+ * Full jitter: uniform in [0, min(cap, base * 2^attempt)].
+ * `attempt` is the number of attempts already made (1 after the first failure).
+ * `random` is injected so tests are deterministic.
+ */
+export function nextDelaySeconds(
+  attempt: number,
+  policy: BackoffPolicy,
+  random: () => number = Math.random,
+): number {
+  if (attempt < 1) throw new Error("attempt must be >= 1");
+  const exp = Math.min(policy.capSeconds, policy.baseSeconds * 2 ** (attempt - 1));
+  return Math.floor(random() * exp);
+}
+
+export function isExhausted(attemptCount: number, policy: BackoffPolicy): boolean {
+  return attemptCount >= policy.maxAttempts;
+}
+
+
+================================================
 FILE: packages/domain/src/classify.ts
 ================================================
 import { assertNever } from "./assert-never";
@@ -12839,6 +13125,7 @@ export function parseRetryAfter(value: string | undefined, now: Date): number | 
   const seconds = Math.ceil((at - now.getTime()) / 1000);
   return Math.max(0, seconds);
 }
+
 
 
 ================================================
@@ -12946,6 +13233,8 @@ export { endpointWantsEvent, matchesEventType } from "./event-type-match.js";
 export * from "./classify";
 export * from "./signing";
 
+export * from "./backoff";
+
 
 ================================================
 FILE: packages/domain/src/payload-hash.ts
@@ -13052,6 +13341,7 @@ export function verifySignature(input: {
   }
   return { ok: false, reason: "no_matching_signature" };
 }
+
 
 
 ================================================
@@ -13306,6 +13596,51 @@ describe("assertNever", () => {
 
 
 ================================================
+FILE: packages/domain/test/unit/backoff.test.ts
+================================================
+import { describe, expect, it } from "vitest";
+import { DEFAULT_BACKOFF, isExhausted, nextDelaySeconds } from "../../src/index";
+
+describe("nextDelaySeconds", () => {
+  it("is bounded by the exponential ceiling", () => {
+    expect(nextDelaySeconds(1, DEFAULT_BACKOFF, () => 0.999)).toBe(29);
+    expect(nextDelaySeconds(2, DEFAULT_BACKOFF, () => 0.999)).toBe(59);
+  });
+
+  it("never exceeds the cap", () => {
+    const d = nextDelaySeconds(30, DEFAULT_BACKOFF, () => 0.999999);
+    expect(d).toBeLessThanOrEqual(DEFAULT_BACKOFF.capSeconds);
+  });
+
+  it("returns 0 when jitter draws the floor", () => {
+    expect(nextDelaySeconds(3, DEFAULT_BACKOFF, () => 0)).toBe(0);
+  });
+
+  it("stays within [0, ceiling] over many draws", () => {
+    for (let i = 1; i <= 10; i++) {
+      const ceiling = Math.min(DEFAULT_BACKOFF.capSeconds, DEFAULT_BACKOFF.baseSeconds * 2 ** (i - 1));
+      for (let j = 0; j < 200; j++) {
+        const d = nextDelaySeconds(i, DEFAULT_BACKOFF);
+        expect(d).toBeGreaterThanOrEqual(0);
+        expect(d).toBeLessThanOrEqual(ceiling);
+      }
+    }
+  });
+
+  it("rejects attempt < 1", () => {
+    expect(() => nextDelaySeconds(0, DEFAULT_BACKOFF)).toThrow();
+  });
+});
+
+describe("isExhausted", () => {
+  it("is true at and beyond the budget", () => {
+    expect(isExhausted(7, DEFAULT_BACKOFF)).toBe(false);
+    expect(isExhausted(8, DEFAULT_BACKOFF)).toBe(true);
+  });
+});
+
+
+================================================
 FILE: packages/domain/test/unit/classify.test.ts
 ================================================
 import { describe, expect, it } from "vitest";
@@ -13313,7 +13648,9 @@ import { classify, parseRetryAfter } from "../../src/index";
 
 describe("classify", () => {
   it.each([200, 201, 204, 299])("%i is succeeded", (status) => {
-    expect(classify({ kind: "response", status, retryAfterSeconds: null })).toEqual({ action: "succeeded" });
+    expect(classify({ kind: "response", status, retryAfterSeconds: null })).toEqual({
+      action: "succeeded",
+    });
   });
 
   it.each([408, 425, 429, 500, 503])("%i is retryable", (status) => {
@@ -13384,6 +13721,7 @@ describe("parseRetryAfter", () => {
     expect(parseRetryAfter("soon", now)).toBeNull();
   });
 });
+
 
 
 ================================================
@@ -14053,13 +14391,17 @@ FILE: packages/queue/package.json
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "exports": { ".": "./src/index.ts" },
-  "scripts": { "typecheck": "tsc --noEmit", "test": "vitest run" },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
   "dependencies": {
     "bullmq": "^5.0.0",
     "ioredis": "^5.4.2",
     "zod": "^3.24.0"
-    
   },
   "devDependencies": {
     "@whk/tsconfig": "workspace:*",
@@ -14069,6 +14411,7 @@ FILE: packages/queue/package.json
 }
 
 
+
 ================================================
 FILE: packages/queue/tsconfig.json
 ================================================
@@ -14076,6 +14419,7 @@ FILE: packages/queue/tsconfig.json
   "extends": "@whk/tsconfig/base.json",
   "include": ["src", "test", "*.config.ts"]
 }
+
 
 
 ================================================
@@ -14105,7 +14449,10 @@ export function createDeliveryQueue(connection: ConnectionFactory): Queue<Delive
   return new Queue<DeliveryJobData>(QUEUE_NAMES.delivery, opts);
 }
 
-export function enqueueDelivery(queue: Queue<DeliveryJobData>, deliveryId: string): Promise<unknown> {
+export function enqueueDelivery(
+  queue: Queue<DeliveryJobData>,
+  deliveryId: string,
+): Promise<unknown> {
   const data = deliveryJobSchema.parse({ deliveryId });
   // jobId = deliveryId makes enqueue idempotent: duplicate adds are no-ops.
   return queue.add("deliver", data, { jobId: deliveryId });
@@ -14123,6 +14470,7 @@ export function createDeliveryWorker(
 }
 
 
+
 ================================================
 FILE: packages/queue/src/index.ts
 ================================================
@@ -14136,6 +14484,7 @@ export {
 } from "./factory";
 
 
+
 ================================================
 FILE: packages/queue/src/names.ts
 ================================================
@@ -14144,6 +14493,7 @@ export const QUEUE_NAMES = {
 } as const;
 
 export type QueueName = (typeof QUEUE_NAMES)[keyof typeof QUEUE_NAMES];
+
 
 
 ================================================
@@ -14160,6 +14510,7 @@ export const deliveryJobSchema = z.object({
 });
 
 export type DeliveryJobData = z.infer<typeof deliveryJobSchema>;
+
 
 
 ================================================
@@ -14213,8 +14564,13 @@ FILE: packages/verify-sdk/package.json
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
-  "exports": { ".": "./src/index.ts" },
-  "scripts": { "typecheck": "tsc --noEmit", "test": "vitest run" },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
   "devDependencies": {
     "@types/node": "^22.9.0",
     "@whk/tsconfig": "workspace:*",
@@ -14224,6 +14580,7 @@ FILE: packages/verify-sdk/package.json
 }
 
 
+
 ================================================
 FILE: packages/verify-sdk/tsconfig.json
 ================================================
@@ -14231,9 +14588,10 @@ FILE: packages/verify-sdk/tsconfig.json
   "extends": "@whk/tsconfig/base.json",
   "include": ["src", "test", "*.config.ts"],
   "compilerOptions": {
-      "types": ["node"]
-    }
+    "types": ["node"]
+  }
 }
+
 
 
 ================================================
@@ -14256,7 +14614,8 @@ export interface VerifyOptions {
 
 export class WebhookVerificationError extends Error {
   constructor(
-    readonly reason: "missing_headers" | "stale_timestamp" | "invalid_secret" | "no_matching_signature",
+    readonly reason:
+      "missing_headers" | "stale_timestamp" | "invalid_secret" | "no_matching_signature",
   ) {
     super(`webhook verification failed: ${reason}`);
     this.name = "WebhookVerificationError";
@@ -14294,9 +14653,7 @@ export function verify(
     throw new WebhookVerificationError("stale_timestamp");
   }
 
-  const expected = createHmac("sha256", key)
-    .update(`${id}.${timestamp}.${body}`, "utf8")
-    .digest();
+  const expected = createHmac("sha256", key).update(`${id}.${timestamp}.${body}`, "utf8").digest();
 
   for (const part of signature.split(" ")) {
     if (!part.startsWith("v1,")) continue;
@@ -14307,6 +14664,7 @@ export function verify(
   }
   throw new WebhookVerificationError("no_matching_signature");
 }
+
 
 
 ================================================

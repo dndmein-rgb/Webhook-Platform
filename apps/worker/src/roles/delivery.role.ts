@@ -31,11 +31,11 @@ export function startDeliveryRole(ctx: RoleContext): Promise<RoleHandle> {
     now: () => new Date(),
     concurrency: cap,
     rescheduleDelayMs: 2_000,
-    enqueueDelayed: async (deliveryId, delayMs) => {
+    enqueueDelayed: async (deliveryId, attemptNo, delayMs, tag = "retry") => {
       await queue.add(
         "deliver",
         { deliveryId },
-        { jobId: `${deliveryId}:${String(Date.now())}`, delay: delayMs },
+        { jobId: `${deliveryId}:${tag}:${String(attemptNo)}`, delay: delayMs },
       );
     },
   });
