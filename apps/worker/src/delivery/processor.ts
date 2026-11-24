@@ -69,6 +69,7 @@ interface ClaimedDelivery {
   eventId: string;
   endpointId: string;
   attemptCount: number;
+  dedupeKey: string;
 }
 
 interface LoadedEndpoint {
@@ -231,19 +232,14 @@ async function claim(d: ProcessorDeps, deliveryId: string): Promise<ClaimedDeliv
       event_id: string;
       endpoint_id: string;
       attempt_count: number;
+      dedupe_key: string;
     }[]
   >`
-    UPDATE deliveries
-    SET
-      status = 'in_flight',
-      locked_until = ${lockedUntil},
-      updated_at = now()
-    WHERE
-      id = ${deliveryId}
-      AND status = 'pending'
-      AND next_attempt_at <= now()
-    RETURNING id, event_id, endpoint_id, attempt_count
-  `;
+      UPDATE deliveries
+      SET status = 'in_flight', locked_until = ${lockedUntil}, updated_at = now()
+      WHERE id = ${deliveryId} AND status = 'pending' AND next_attempt_at <= now()
+      RETURNING id, event_id, endpoint_id, attempt_count, dedupe_key
+    `;
 
   const row = rows[0];
 
@@ -256,6 +252,7 @@ async function claim(d: ProcessorDeps, deliveryId: string): Promise<ClaimedDeliv
     eventId: row.event_id,
     endpointId: row.endpoint_id,
     attemptCount: row.attempt_count,
+    dedupeKey: row.dedupe_key,
   };
 }
 
@@ -280,12 +277,15 @@ async function attempt(
     decryptSecret(d.keyRing, s.ciphertext, `endpoint-secret:${endpoint.id}`),
   );
 
-  const headers = signPayload({
-    messageId: claimed.id,
-    timestampSeconds: Math.floor(d.now().getTime() / 1000),
-    body,
-    secrets,
-  });
+  const headers = {
+    ...signPayload({
+      messageId: claimed.id,
+      timestampSeconds: Math.floor(d.now().getTime() / 1000),
+      body,
+      secrets,
+    }),
+    ...(claimed.dedupeKey.includes(":replay:") ? { "x-webhook-replay": "true" } : {}),
+  };
 
   const result = await send({
     url: endpoint.url,

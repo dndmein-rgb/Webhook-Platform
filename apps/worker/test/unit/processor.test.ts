@@ -40,8 +40,20 @@ describe("delivery processor claim guard", () => {
       leaseMs: 60_000,
       now: () => new Date(),
       concurrency: { acquire: vi.fn() as never },
+      breaker: {
+        acquireProbe: vi.fn(() => Promise.resolve(null)),
+        record: vi.fn(() => Promise.resolve()),
+      },
+      rateLimiter: {
+        take: vi.fn(() => Promise.resolve({ allowed: true, retryAfterMs: 0 })),
+      },
       rescheduleDelayMs: 2000,
       enqueueDelayed: vi.fn(() => Promise.resolve()),
+      metrics: {
+        deliveriesTotal: { inc: vi.fn() },
+        attemptLatency: { observe: vi.fn() },
+        endpointFailures: { inc: vi.fn() },
+      } as never,
     });
 
     await processor({ data: { deliveryId: "d1" } });

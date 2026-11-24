@@ -2,7 +2,6 @@ import { createServer } from "node:http";
 import { Redis } from "ioredis";
 import { createPrismaClient } from "@whk/db";
 import { createDeliveryQueue } from "@whk/queue";
-import { createMetrics } from "@whk/observability";
 import { reapExpiredLeases } from "../maintenance/reaper";
 import { reconcileOnce } from "../maintenance/reconciler";
 import { createBreaker } from "../health/circuit-breaker";
@@ -43,7 +42,6 @@ export function startMaintenanceRole(ctx: RoleContext): Promise<RoleHandle> {
   every(BREAKER_TICK_MS, () => breaker.tick(Date.now()), "breaker-tick");
 
   // Metrics endpoint
-  const metrics = createMetrics();
 
   const server = createServer((req, res) => {
     if (req.url !== "/metrics") {
@@ -52,10 +50,10 @@ export function startMaintenanceRole(ctx: RoleContext): Promise<RoleHandle> {
       return;
     }
 
-    void metrics.registry
+    void ctx.metrics.registry
       .metrics()
       .then((text) => {
-        res.setHeader("content-type", metrics.registry.contentType);
+        res.setHeader("content-type", ctx.metrics.registry.contentType);
         res.end(text);
       })
       .catch((err: unknown) => {

@@ -29,6 +29,7 @@ Directory structure:
     │   │   │   │   └── env.ts
     │   │   │   ├── lib/
     │   │   │   │   ├── async.ts
+    │   │   │   │   ├── cursor.ts
     │   │   │   │   ├── errors.ts
     │   │   │   │   ├── request.ts
     │   │   │   │   └── secret-crypto.ts
@@ -60,6 +61,11 @@ Directory structure:
     │   │   │   │   │   ├── lockout.ts
     │   │   │   │   │   ├── password.ts
     │   │   │   │   │   └── tokens.ts
+    │   │   │   │   ├── deliveries/
+    │   │   │   │   │   ├── deliveries.repository.ts
+    │   │   │   │   │   ├── deliveries.routes.ts
+    │   │   │   │   │   ├── deliveries.schemas.ts
+    │   │   │   │   │   └── deliveries.service.ts
     │   │   │   │   ├── endpoints/
     │   │   │   │   │   ├── endpoint-address.ts
     │   │   │   │   │   ├── endpoints.controller.ts
@@ -90,6 +96,7 @@ Directory structure:
     │   │   │       └── express.d.ts
     │   │   └── test/
     │   │       ├── integration/
+    │   │       │   ├── deliveries.test.ts
     │   │       │   ├── endpoint-breaker-interaction.test.ts
     │   │       │   ├── endpoints.test.ts
     │   │       │   ├── replay.test.ts
@@ -134,6 +141,7 @@ Directory structure:
     │       │   │   ├── circuit-breaker.ts
     │       │   │   └── rate-limiter.ts
     │       │   ├── maintenance/
+    │       │   │   ├── gauge.ts
     │       │   │   ├── reaper.ts
     │       │   │   └── reconciler.ts
     │       │   └── roles/
@@ -154,12 +162,14 @@ Directory structure:
     │               └── reaper.test.ts
     ├── infra/
     │   ├── alerts/
+    │   │   ├── whk.rules.yml
     │   │   └── .gitkeep
     │   ├── docker/
     │   │   └── .gitkeep
     │   ├── grafana/
     │   │   └── .gitkeep
     │   └── prometheus/
+    │       ├── prometheus.yml
     │       └── .gitkeep
     ├── packages/
     │   ├── package.json
@@ -216,10 +226,13 @@ Directory structure:
     │   │   ├── src/
     │   │   │   ├── context.ts
     │   │   │   ├── index.ts
-    │   │   │   └── logger.ts
+    │   │   │   ├── logger.ts
+    │   │   │   ├── metrics.ts
+    │   │   │   └── tracing.ts
     │   │   └── test/
     │   │       └── unit/
-    │   │           └── logger.test.ts
+    │   │           ├── logger.test.ts
+    │   │           └── metrics.test.ts
     │   ├── queue/
     │   │   ├── package.json
     │   │   ├── tsconfig.json
@@ -630,9 +643,24 @@ importers:
 
   packages/observability:
     dependencies:
+      '@opentelemetry/api':
+        specifier: ^1.9.0
+        version: 1.9.0
+      '@opentelemetry/exporter-trace-otlp-http':
+        specifier: ^0.55.0
+        version: 0.55.0(@opentelemetry/api@1.9.0)
+      '@opentelemetry/sdk-trace-base':
+        specifier: ^1.28.0
+        version: 1.30.1(@opentelemetry/api@1.9.0)
+      '@opentelemetry/sdk-trace-node':
+        specifier: ^1.28.0
+        version: 1.30.1(@opentelemetry/api@1.9.0)
       pino:
         specifier: ^9.5.0
         version: 9.14.0
+      prom-client:
+        specifier: ^15.1.3
+        version: 15.1.3
     devDependencies:
       '@types/node':
         specifier: ^22.9.0
@@ -1449,6 +1477,116 @@ packages:
     resolution: {integrity: sha512-NtdlPPWtR5U4BxX5EGJYza+UklNaoWORmkaKCMqf/nyKeXWKVwNt8KfQoRpNT7OB1DcEwmePafO4wZyW+sbfCQ==}
     engines: {node: '>= 10'}
 
+  '@opentelemetry/api-logs@0.55.0':
+    resolution: {integrity: sha512-3cpa+qI45VHYcA5c0bHM6VHo9gicv3p5mlLHNG3rLyjQU8b7e0st1rWtrUn3JbZ3DwwCfhKop4eQ9UuYlC6Pkg==}
+    engines: {node: '>=14'}
+
+  '@opentelemetry/api@1.9.0':
+    resolution: {integrity: sha512-3giAOQvZiH5F9bMlMiv8+GSPMeqg0dbaeo58/0SlA9sxSqZhnUtxzX9/2FzyhS9sWQf5S0GJE0AKBrFqjpeYcg==}
+    engines: {node: '>=8.0.0'}
+
+  '@opentelemetry/context-async-hooks@1.30.1':
+    resolution: {integrity: sha512-s5vvxXPVdjqS3kTLKMeBMvop9hbWkwzBpu+mUO2M7sZtlkyDJGwFe33wRKnbaYDo8ExRVBIIdwIGrqpxHuKttA==}
+    engines: {node: '>=14'}
+    peerDependencies:
+      '@opentelemetry/api': '>=1.0.0 <1.10.0'
+
+  '@opentelemetry/core@1.28.0':
+    resolution: {integrity: sha512-ZLwRMV+fNDpVmF2WYUdBHlq0eOWtEaUJSusrzjGnBt7iSRvfjFE3RXYUZJrqou/wIDWV0DwQ5KIfYe9WXg9Xqw==}
+    engines: {node: '>=14'}
+    peerDependencies:
+      '@opentelemetry/api': '>=1.0.0 <1.10.0'
+
+  '@opentelemetry/core@1.30.1':
+    resolution: {integrity: sha512-OOCM2C/QIURhJMuKaekP3TRBxBKxG/TWWA0TL2J6nXUtDnuCtccy49LUJF8xPFXMX+0LMcxFpCo8M9cGY1W6rQ==}
+    engines: {node: '>=14'}
+    peerDependencies:
+      '@opentelemetry/api': '>=1.0.0 <1.10.0'
+
+  '@opentelemetry/exporter-trace-otlp-http@0.55.0':
+    resolution: {integrity: sha512-lMiNic63EVHpW+eChmLD2CieDmwQBFi72+LFbh8+5hY0ShrDGrsGP/zuT5MRh7M/vM/UZYO/2A/FYd7CMQGR7A==}
+    engines: {node: '>=14'}
+    peerDependencies:
+      '@opentelemetry/api': ^1.3.0
+
+  '@opentelemetry/otlp-exporter-base@0.55.0':
+    resolution: {integrity: sha512-iHQI0Zzq3h1T6xUJTVFwmFl5Dt5y1es+fl4kM+k5T/3YvmVyeYkSiF+wHCg6oKrlUAJfk+t55kaAu3sYmt7ZYA==}
+    engines: {node: '>=14'}
+    peerDependencies:
+      '@opentelemetry/api': ^1.3.0
+
+  '@opentelemetry/otlp-transformer@0.55.0':
+    resolution: {integrity: sha512-kVqEfxtp6mSN2Dhpy0REo1ghP4PYhC1kMHQJ2qVlO99Pc+aigELjZDfg7/YKmL71gR6wVGIeJfiql/eXL7sQPA==}
+    engines: {node: '>=14'}
+    peerDependencies:
+      '@opentelemetry/api': ^1.3.0
+
+  '@opentelemetry/propagator-b3@1.30.1':
+    resolution: {integrity: sha512-oATwWWDIJzybAZ4pO76ATN5N6FFbOA1otibAVlS8v90B4S1wClnhRUk7K+2CHAwN1JKYuj4jh/lpCEG5BAqFuQ==}
+    engines: {node: '>=14'}
+    peerDependencies:
+      '@opentelemetry/api': '>=1.0.0 <1.10.0'
+
+  '@opentelemetry/propagator-jaeger@1.30.1':
+    resolution: {integrity: sha512-Pj/BfnYEKIOImirH76M4hDaBSx6HyZ2CXUqk+Kj02m6BB80c/yo4BdWkn/1gDFfU+YPY+bPR2U0DKBfdxCKwmg==}
+    engines: {node: '>=14'}
+    deprecated: Package no longer supported. See https://github.com/open-telemetry/opentelemetry-js/pull/7077
+    peerDependencies:
+      '@opentelemetry/api': '>=1.0.0 <1.10.0'
+
+  '@opentelemetry/resources@1.28.0':
+    resolution: {integrity: sha512-cIyXSVJjGeTICENN40YSvLDAq4Y2502hGK3iN7tfdynQLKWb3XWZQEkPc+eSx47kiy11YeFAlYkEfXwR1w8kfw==}
+    engines: {node: '>=14'}
+    peerDependencies:
+      '@opentelemetry/api': '>=1.0.0 <1.10.0'
+
+  '@opentelemetry/resources@1.30.1':
+    resolution: {integrity: sha512-5UxZqiAgLYGFjS4s9qm5mBVo433u+dSPUFWVWXmLAD4wB65oMCoXaJP1KJa9DIYYMeHu3z4BZcStG3LC593cWA==}
+    engines: {node: '>=14'}
+    peerDependencies:
+      '@opentelemetry/api': '>=1.0.0 <1.10.0'
+
+  '@opentelemetry/sdk-logs@0.55.0':
+    resolution: {integrity: sha512-TSx+Yg/d48uWW6HtjS1AD5x6WPfLhDWLl/WxC7I2fMevaiBuKCuraxTB8MDXieCNnBI24bw9ytyXrDCswFfWgA==}
+    engines: {node: '>=14'}
+    peerDependencies:
+      '@opentelemetry/api': '>=1.4.0 <1.10.0'
+
+  '@opentelemetry/sdk-metrics@1.28.0':
+    resolution: {integrity: sha512-43tqMK/0BcKTyOvm15/WQ3HLr0Vu/ucAl/D84NO7iSlv6O4eOprxSHa3sUtmYkaZWHqdDJV0AHVz/R6u4JALVQ==}
+    engines: {node: '>=14'}
+    peerDependencies:
+      '@opentelemetry/api': '>=1.3.0 <1.10.0'
+
+  '@opentelemetry/sdk-trace-base@1.28.0':
+    resolution: {integrity: sha512-ceUVWuCpIao7Y5xE02Xs3nQi0tOGmMea17ecBdwtCvdo9ekmO+ijc9RFDgfifMl7XCBf41zne/1POM3LqSTZDA==}
+    engines: {node: '>=14'}
+    deprecated: Use @opentelemetry/sdk-trace package
+    peerDependencies:
+      '@opentelemetry/api': '>=1.0.0 <1.10.0'
+
+  '@opentelemetry/sdk-trace-base@1.30.1':
+    resolution: {integrity: sha512-jVPgBbH1gCy2Lb7X0AVQ8XAfgg0pJ4nvl8/IiQA6nxOsPvS+0zMJaFSs2ltXe0J6C8dqjcnpyqINDJmU30+uOg==}
+    engines: {node: '>=14'}
+    deprecated: Use @opentelemetry/sdk-trace package
+    peerDependencies:
+      '@opentelemetry/api': '>=1.0.0 <1.10.0'
+
+  '@opentelemetry/sdk-trace-node@1.30.1':
+    resolution: {integrity: sha512-cBjYOINt1JxXdpw1e5MlHmFRc5fgj4GW/86vsKFxJCJ8AL4PdVtYH41gWwl4qd4uQjqEL1oJVrXkSy5cnduAnQ==}
+    engines: {node: '>=14'}
+    deprecated: Use @opentelemetry/sdk-trace package
+    peerDependencies:
+      '@opentelemetry/api': '>=1.0.0 <1.10.0'
+
+  '@opentelemetry/semantic-conventions@1.27.0':
+    resolution: {integrity: sha512-sAay1RrB+ONOem0OZanAR1ZI/k7yDpnOQSQmTMuGImUQb2y8EbSaCJ94FQluM74xoU03vlb2d2U90hZluL6nQg==}
+    engines: {node: '>=14'}
+
+  '@opentelemetry/semantic-conventions@1.28.0':
+    resolution: {integrity: sha512-lp4qAiMTD4sNWW4DbKLBkfiMZ4jbAboJIGOQr5DvciMRI494OapieI9qiODpOt0XBr1LjIDy1xAGAnVs5supTA==}
+    engines: {node: '>=14'}
+
   '@pinojs/redact@0.4.0':
     resolution: {integrity: sha512-k2ENnmBugE/rzQfEcdWHcCY+/FM3VLzH9cYEsbdsoqrvzAKRhUZeRNhAZvB8OitQJ1TBed3yqWtdjzS6wJKBwg==}
 
@@ -1518,6 +1656,33 @@ packages:
       '@types/react': ^18.0.0 || ^19.0.0
       react: ^18.0.0 || ^19.0.0
       react-dom: ^18.0.0 || ^19.0.0
+
+  '@protobufjs/aspromise@1.1.2':
+    resolution: {integrity: sha512-j+gKExEuLmKwvz3OgROXtrJ2UG2x8Ch2YZUxahh+s1F2HZ+wAceUNLkvy6zKCPVRkU++ZWQrdxsUeQXmcg4uoQ==}
+
+  '@protobufjs/base64@1.1.2':
+    resolution: {integrity: sha512-AZkcAA5vnN/v4PDqKyMR5lx7hZttPDgClv83E//FMNhR2TMcLUhfRUBHCmSl0oi9zMgDDqRUJkSxO3wm85+XLg==}
+
+  '@protobufjs/codegen@2.0.5':
+    resolution: {integrity: sha512-zgXFLzW3Ap33e6d0Wlj4MGIm6Ce8O89n/apUaGNB/jx+hw+ruWEp7EwGUshdLKVRCxZW12fp9r40E1mQrf/34g==}
+
+  '@protobufjs/eventemitter@1.1.1':
+    resolution: {integrity: sha512-vW1GmwMZNnL+gMRaovlh9yZX74kc+TTU3FObkkurpMaRtBfLP3ldjS9KQWlwZgraRE0+dheEEoAxdzcJQ8eXZg==}
+
+  '@protobufjs/fetch@1.1.1':
+    resolution: {integrity: sha512-GpptLrs57adMSuHi3VNj0mAF8dwh36LMaYF6XyJ6JMWlVsc+t42tm1HSEDmOs3A8fC9yyeisgLhsTVQokOZ0zw==}
+
+  '@protobufjs/float@1.0.2':
+    resolution: {integrity: sha512-Ddb+kVXlXst9d+R9PfTIxh1EdNkgoRe5tOX6t01f1lYWOvJnSPDBlG241QLzcyPdoNTsblLUdujGSE4RzrTZGQ==}
+
+  '@protobufjs/path@1.1.2':
+    resolution: {integrity: sha512-6JOcJ5Tm08dOHAbdR3GrvP+yUUfkjG5ePsHYczMFLq3ZmMkAD98cDgcT2iA1lJ9NVwFd4tH/iSSoe44YWkltEA==}
+
+  '@protobufjs/pool@1.1.0':
+    resolution: {integrity: sha512-0kELaGSIDBKvcgS4zkjz1PeddatrjYcmMWOlAuAPwAeccUrPHdUqo/J6LiymHHEiJT5NrF1UVwxY14f+fy4WQw==}
+
+  '@protobufjs/utf8@1.1.2':
+    resolution: {integrity: sha512-b1UQwcEZ4yCnMCD8DAL1VlbvBJE9/IX4FTIp7BG1xYpf29SLazLSrqUkj4w7Y5y7cCVP6E5tcqqcI0xemPkHug==}
 
   '@radix-ui/primitive@1.1.3':
     resolution: {integrity: sha512-JTF99U/6XIjCBo0wqkU5sK10glYe27MRRsfwoiq5zzOEZLHU3A3KCMa5X/azekYRCJ0HlwI0crAXS/5dEHTzDg==}
@@ -2069,6 +2234,9 @@ packages:
 
   better-result@2.10.0:
     resolution: {integrity: sha512-oQhh0y1qo2/ZKdAAEvHZAqKKiHOFU5k/bW96fE2ScgQOVkJRiHwB+nOS1SgFsYqRlxMDWvefXi9Q3px7QvgNDw==}
+
+  bintrees@1.0.2:
+    resolution: {integrity: sha512-VOMgTMwjAaUG580SXn3LacVgjurrbMme7ZZNYGSSV7mmtY6QQRh0Eg3pwIcntQ77DErK1L0NxkbetjcoXzVwKw==}
 
   body-parser@2.4.0:
     resolution: {integrity: sha512-Ifk1KcLrxaGt1occQagQNFNNOqRt1LFuehEnHHzB8Z6cRgIxRU1TBaiIsUiCdA+gy5PL7Y1IX31DNKkRmxtXjQ==}
@@ -3396,12 +3564,21 @@ packages:
   process-warning@5.1.1:
     resolution: {integrity: sha512-oCkNVj4OKnKEcocVBcDfiIugN1/cE6rgfT3nCtzeqZPA8+rIxMaQ0xXzIkGP8Gj2qUaP1UR7uhJ1VD8lUCpzCg==}
 
+  prom-client@15.1.3:
+    resolution: {integrity: sha512-6ZiOBfCywsD4k1BN9IX0uZhF+tJkV8q8llP64G5Hajs4JOeVLPCwpPVcpXy3BwYiUGgyJzsJJQeOIv7+hDSq8g==}
+    engines: {node: ^16 || ^18 || >=20}
+    deprecated: prom-client has been replaced by @prometheus-io/client
+
   prompts@2.4.2:
     resolution: {integrity: sha512-NxNv/kLguCA7p3jE8oL2aEBsrJWgAakBpgmgK6lpPWV+WuOmY6r2/zbAVnP+T8bQlA0nzHXSJSJW0Hq7ylaD2Q==}
     engines: {node: '>= 6'}
 
   proper-lockfile@4.1.2:
     resolution: {integrity: sha512-TjNPblN4BwAWMXU8s9AEz4JmQxnD1NNL7bNOY/AKUzyamc379FWASUhc/K1pL2noVb+XmZKLL68cjzLsiOAMaA==}
+
+  protobufjs@7.6.6:
+    resolution: {integrity: sha512-dYDWdjSl5RNb7SgPxGQcRU+GtvP7s2fpkrY0r432PcOIaZ0/rBcxEZnQN67iJhFuQiVw754JDoPruPCNdGsbjg==}
+    engines: {node: '>=12.0.0'}
 
   proxy-addr@2.0.8:
     resolution: {integrity: sha512-5nnx0yGyVUcY6t9RnWcARWtwT9F1D8O9rt08htPvnd49W1IgZtmLkhu9WfMzQj1cFxjHIO6connUNVW5k7AVyQ==}
@@ -3700,6 +3877,9 @@ packages:
   tapable@2.3.4:
     resolution: {integrity: sha512-NHFiWnAbMJxNNpBwiO7jJVGDuqMxT9/oV8v57RR+fgBQShkJil5inGD8/xWy0hjLyHQyX1tu27QANhlz3KBqCg==}
     engines: {node: '>=6'}
+
+  tdigest@0.1.3:
+    resolution: {integrity: sha512-zbRt+lT+/H4fRItHshczHErVCQnitJk8MfMT24MqFJf3YL7SJJPqGIGeuOdvxXxM/AHFzKBl7WoyaYwqO9s3Kw==}
 
   teamcity-service-messages@0.1.14:
     resolution: {integrity: sha512-29aQwaHqm8RMX74u2o/h1KbMLP89FjNiMxD9wbF2BbWOnbM+q+d1sCEC+MqCc4QW3NJykn77OMpTFw/xTHIc0w==}
@@ -4534,6 +4714,115 @@ snapshots:
       '@node-rs/argon2-win32-ia32-msvc': 2.2.2
       '@node-rs/argon2-win32-x64-msvc': 2.2.2
 
+  '@opentelemetry/api-logs@0.55.0':
+    dependencies:
+      '@opentelemetry/api': 1.9.0
+
+  '@opentelemetry/api@1.9.0': {}
+
+  '@opentelemetry/context-async-hooks@1.30.1(@opentelemetry/api@1.9.0)':
+    dependencies:
+      '@opentelemetry/api': 1.9.0
+
+  '@opentelemetry/core@1.28.0(@opentelemetry/api@1.9.0)':
+    dependencies:
+      '@opentelemetry/api': 1.9.0
+      '@opentelemetry/semantic-conventions': 1.27.0
+
+  '@opentelemetry/core@1.30.1(@opentelemetry/api@1.9.0)':
+    dependencies:
+      '@opentelemetry/api': 1.9.0
+      '@opentelemetry/semantic-conventions': 1.28.0
+
+  '@opentelemetry/exporter-trace-otlp-http@0.55.0(@opentelemetry/api@1.9.0)':
+    dependencies:
+      '@opentelemetry/api': 1.9.0
+      '@opentelemetry/core': 1.28.0(@opentelemetry/api@1.9.0)
+      '@opentelemetry/otlp-exporter-base': 0.55.0(@opentelemetry/api@1.9.0)
+      '@opentelemetry/otlp-transformer': 0.55.0(@opentelemetry/api@1.9.0)
+      '@opentelemetry/resources': 1.28.0(@opentelemetry/api@1.9.0)
+      '@opentelemetry/sdk-trace-base': 1.28.0(@opentelemetry/api@1.9.0)
+
+  '@opentelemetry/otlp-exporter-base@0.55.0(@opentelemetry/api@1.9.0)':
+    dependencies:
+      '@opentelemetry/api': 1.9.0
+      '@opentelemetry/core': 1.28.0(@opentelemetry/api@1.9.0)
+      '@opentelemetry/otlp-transformer': 0.55.0(@opentelemetry/api@1.9.0)
+
+  '@opentelemetry/otlp-transformer@0.55.0(@opentelemetry/api@1.9.0)':
+    dependencies:
+      '@opentelemetry/api': 1.9.0
+      '@opentelemetry/api-logs': 0.55.0
+      '@opentelemetry/core': 1.28.0(@opentelemetry/api@1.9.0)
+      '@opentelemetry/resources': 1.28.0(@opentelemetry/api@1.9.0)
+      '@opentelemetry/sdk-logs': 0.55.0(@opentelemetry/api@1.9.0)
+      '@opentelemetry/sdk-metrics': 1.28.0(@opentelemetry/api@1.9.0)
+      '@opentelemetry/sdk-trace-base': 1.28.0(@opentelemetry/api@1.9.0)
+      protobufjs: 7.6.6
+
+  '@opentelemetry/propagator-b3@1.30.1(@opentelemetry/api@1.9.0)':
+    dependencies:
+      '@opentelemetry/api': 1.9.0
+      '@opentelemetry/core': 1.30.1(@opentelemetry/api@1.9.0)
+
+  '@opentelemetry/propagator-jaeger@1.30.1(@opentelemetry/api@1.9.0)':
+    dependencies:
+      '@opentelemetry/api': 1.9.0
+      '@opentelemetry/core': 1.30.1(@opentelemetry/api@1.9.0)
+
+  '@opentelemetry/resources@1.28.0(@opentelemetry/api@1.9.0)':
+    dependencies:
+      '@opentelemetry/api': 1.9.0
+      '@opentelemetry/core': 1.28.0(@opentelemetry/api@1.9.0)
+      '@opentelemetry/semantic-conventions': 1.27.0
+
+  '@opentelemetry/resources@1.30.1(@opentelemetry/api@1.9.0)':
+    dependencies:
+      '@opentelemetry/api': 1.9.0
+      '@opentelemetry/core': 1.30.1(@opentelemetry/api@1.9.0)
+      '@opentelemetry/semantic-conventions': 1.28.0
+
+  '@opentelemetry/sdk-logs@0.55.0(@opentelemetry/api@1.9.0)':
+    dependencies:
+      '@opentelemetry/api': 1.9.0
+      '@opentelemetry/api-logs': 0.55.0
+      '@opentelemetry/core': 1.28.0(@opentelemetry/api@1.9.0)
+      '@opentelemetry/resources': 1.28.0(@opentelemetry/api@1.9.0)
+
+  '@opentelemetry/sdk-metrics@1.28.0(@opentelemetry/api@1.9.0)':
+    dependencies:
+      '@opentelemetry/api': 1.9.0
+      '@opentelemetry/core': 1.28.0(@opentelemetry/api@1.9.0)
+      '@opentelemetry/resources': 1.28.0(@opentelemetry/api@1.9.0)
+
+  '@opentelemetry/sdk-trace-base@1.28.0(@opentelemetry/api@1.9.0)':
+    dependencies:
+      '@opentelemetry/api': 1.9.0
+      '@opentelemetry/core': 1.28.0(@opentelemetry/api@1.9.0)
+      '@opentelemetry/resources': 1.28.0(@opentelemetry/api@1.9.0)
+      '@opentelemetry/semantic-conventions': 1.27.0
+
+  '@opentelemetry/sdk-trace-base@1.30.1(@opentelemetry/api@1.9.0)':
+    dependencies:
+      '@opentelemetry/api': 1.9.0
+      '@opentelemetry/core': 1.30.1(@opentelemetry/api@1.9.0)
+      '@opentelemetry/resources': 1.30.1(@opentelemetry/api@1.9.0)
+      '@opentelemetry/semantic-conventions': 1.28.0
+
+  '@opentelemetry/sdk-trace-node@1.30.1(@opentelemetry/api@1.9.0)':
+    dependencies:
+      '@opentelemetry/api': 1.9.0
+      '@opentelemetry/context-async-hooks': 1.30.1(@opentelemetry/api@1.9.0)
+      '@opentelemetry/core': 1.30.1(@opentelemetry/api@1.9.0)
+      '@opentelemetry/propagator-b3': 1.30.1(@opentelemetry/api@1.9.0)
+      '@opentelemetry/propagator-jaeger': 1.30.1(@opentelemetry/api@1.9.0)
+      '@opentelemetry/sdk-trace-base': 1.30.1(@opentelemetry/api@1.9.0)
+      semver: 7.8.6
+
+  '@opentelemetry/semantic-conventions@1.27.0': {}
+
+  '@opentelemetry/semantic-conventions@1.28.0': {}
+
   '@pinojs/redact@0.4.0': {}
 
   '@pkgjs/parseargs@0.11.0':
@@ -4644,6 +4933,26 @@ snapshots:
       react-dom: 19.3.1(react@19.3.1)
     transitivePeerDependencies:
       - '@types/react-dom'
+
+  '@protobufjs/aspromise@1.1.2': {}
+
+  '@protobufjs/base64@1.1.2': {}
+
+  '@protobufjs/codegen@2.0.5': {}
+
+  '@protobufjs/eventemitter@1.1.1': {}
+
+  '@protobufjs/fetch@1.1.1':
+    dependencies:
+      '@protobufjs/aspromise': 1.1.2
+
+  '@protobufjs/float@1.0.2': {}
+
+  '@protobufjs/path@1.1.2': {}
+
+  '@protobufjs/pool@1.1.0': {}
+
+  '@protobufjs/utf8@1.1.2': {}
 
   '@radix-ui/primitive@1.1.3': {}
 
@@ -5199,6 +5508,8 @@ snapshots:
   balanced-match@4.0.4: {}
 
   better-result@2.10.0: {}
+
+  bintrees@1.0.2: {}
 
   body-parser@2.4.0:
     dependencies:
@@ -6569,6 +6880,11 @@ snapshots:
 
   process-warning@5.1.1: {}
 
+  prom-client@15.1.3:
+    dependencies:
+      '@opentelemetry/api': 1.9.0
+      tdigest: 0.1.3
+
   prompts@2.4.2:
     dependencies:
       kleur: 3.0.3
@@ -6579,6 +6895,20 @@ snapshots:
       graceful-fs: 4.2.12
       retry: 0.12.0
       signal-exit: 3.0.7
+
+  protobufjs@7.6.6:
+    dependencies:
+      '@protobufjs/aspromise': 1.1.2
+      '@protobufjs/base64': 1.1.2
+      '@protobufjs/codegen': 2.0.5
+      '@protobufjs/eventemitter': 1.1.1
+      '@protobufjs/fetch': 1.1.1
+      '@protobufjs/float': 1.0.2
+      '@protobufjs/path': 1.1.2
+      '@protobufjs/pool': 1.1.0
+      '@protobufjs/utf8': 1.1.2
+      '@types/node': 22.20.5
+      long: 5.3.2
 
   proxy-addr@2.0.8:
     dependencies:
@@ -6888,6 +7218,10 @@ snapshots:
   supports-preserve-symlinks-flag@1.0.0: {}
 
   tapable@2.3.4: {}
+
+  tdigest@0.1.3:
+    dependencies:
+      bintrees: 1.0.2
 
   teamcity-service-messages@0.1.14: {}
 
@@ -7505,7 +7839,7 @@ import helmet from "helmet";
 
 import type { Redis } from "ioredis";
 import type { DbClient } from "@whk/db";
-import type { Logger } from "@whk/observability";
+import type { Logger, Metrics } from "@whk/observability";
 import type { Env } from "./config/env.js";
 
 import { AppError } from "./lib/errors.js";
@@ -7547,6 +7881,8 @@ import type { EventsService } from "./modules/events/events.service.js";
 import { authenticateApiKey } from "./middleware/authenticate-api-key.js";
 import { createReplayRouter } from "./modules/replay/replay.routes.js";
 import type { ReplayService } from "./modules/replay/replay.service.js";
+import type { DeliveriesService } from "./modules/deliveries/deliveries.service.js";
+import { createDeliveriesRouter } from "./modules/deliveries/deliveries.routes.js";
 
 export interface AppDeps {
   env: Env;
@@ -7560,6 +7896,8 @@ export interface AppDeps {
   endpoints: EndpointsService;
   events: EventsService;
   replay: ReplayService;
+  deliveries: DeliveriesService;
+  metrics: Metrics;
 }
 
 export function createApp(d: AppDeps): Express {
@@ -7679,6 +8017,16 @@ export function createApp(d: AppDeps): Express {
 
   app.use("/v1/projects/:projectId", createReplayRouter(d.replay, [authenticate, requireOwner]));
 
+  app.use(
+    "/v1/projects/:projectId",
+    createDeliveriesRouter(d.deliveries, [authenticate, requireOwner]),
+  );
+
+  app.get("/metrics", async (_req, res) => {
+    res.setHeader("content-type", d.metrics.registry.contentType);
+    res.end(await d.metrics.registry.metrics());
+  });
+
   // â”€â”€ 404 + Error handler â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
   app.use((_req, _res, next) => {
@@ -7698,7 +8046,7 @@ FILE: apps/api/src/main.ts
 ================================================
 import { Redis } from "ioredis";
 import { createPrismaClient } from "@whk/db";
-import { createLogger } from "@whk/observability";
+import { createLogger, createMetrics } from "@whk/observability";
 import { createApp } from "./app.js";
 import { loadEnv } from "./config/env.js";
 import { ApiKeysRepository } from "./modules/api-keys/api-keys.repository.js";
@@ -7720,6 +8068,8 @@ import { PostgresOutboxBus } from "@whk/event-bus";
 import { EventsService } from "./modules/events/events.service.js";
 import { EventsRepository } from "./modules/events/events.repository.js";
 import { ReplayService } from "./modules/replay/replay.service.js";
+import { DeliveriesService } from "./modules/deliveries/deliveries.service.js";
+import { DeliveriesRepository } from "./modules/deliveries/deliveries.repository.js";
 
 async function main(): Promise<void> {
   // Fail fast: an invalid env stops startup before any connection is opened.
@@ -7781,6 +8131,9 @@ async function main(): Promise<void> {
   const events = new EventsService(new EventsRepository(prisma), new PostgresOutboxBus(), audit);
   const replay = new ReplayService(prisma, audit);
 
+  const deliveries = new DeliveriesService(new DeliveriesRepository(prisma));
+  const metrics = createMetrics();
+
   const app = createApp({
     env,
     logger,
@@ -7793,6 +8146,8 @@ async function main(): Promise<void> {
     endpoints,
     events,
     replay,
+    deliveries,
+    metrics,
   });
   const server = app.listen(env.PORT, () => {
     logger.info({ port: env.PORT, env: env.NODE_ENV }, "api listening");
@@ -7958,6 +8313,40 @@ export async function withTimeout<T>(
   } finally {
     clearTimeout(timer);
   }
+}
+
+
+
+================================================
+FILE: apps/api/src/lib/cursor.ts
+================================================
+import { AppError } from "./errors.js";
+
+export interface CursorPayload {
+  createdAt: string;
+  id: string;
+}
+
+export function encodeCursor(p: CursorPayload): string {
+  return Buffer.from(JSON.stringify(p), "utf8").toString("base64url");
+}
+
+export function decodeCursor(raw: string | undefined): CursorPayload | null {
+  if (raw === undefined) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(raw, "base64url").toString("utf8")) as unknown;
+    if (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      typeof (parsed as CursorPayload).createdAt === "string" &&
+      typeof (parsed as CursorPayload).id === "string"
+    ) {
+      return parsed as CursorPayload;
+    }
+  } catch {
+    // fall through
+  }
+  throw new AppError(400, "invalid_cursor", "Cursor is malformed");
 }
 
 
@@ -9326,6 +9715,170 @@ export function refreshExpiresAt(now: Date = new Date()): Date {
 
 
 ================================================
+FILE: apps/api/src/modules/deliveries/deliveries.repository.ts
+================================================
+import type { DbClient, Delivery, DeliveryAttempt, Prisma } from "@whk/db";
+
+export interface DeliveryFilter {
+  status?: Delivery["status"];
+  endpointId?: string;
+  eventId?: string;
+  from?: Date;
+  to?: Date;
+}
+
+export class DeliveriesRepository {
+  constructor(private readonly db: DbClient) {}
+
+  /** Tenancy: deliveries are scoped through endpoint.projectId, never by id alone. */
+  list(
+    projectId: string,
+    f: DeliveryFilter,
+    cursor: { createdAt: Date; id: string } | null,
+    limit: number,
+  ) {
+    const where: Prisma.DeliveryWhereInput = {
+      endpoint: { projectId },
+      ...(f.status && { status: f.status }),
+      ...(f.endpointId && { endpointId: f.endpointId }),
+      ...(f.eventId && { eventId: f.eventId }),
+      ...((f.from ?? f.to) && {
+        createdAt: { ...(f.from && { gte: f.from }), ...(f.to && { lte: f.to }) },
+      }),
+      ...(cursor && {
+        OR: [
+          { createdAt: { lt: cursor.createdAt } },
+          { createdAt: cursor.createdAt, id: { lt: cursor.id } },
+        ],
+      }),
+    };
+    return this.db.delivery.findMany({
+      where,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: limit + 1,
+    });
+  }
+
+  findOwned(projectId: string, id: string): Promise<Delivery | null> {
+    return this.db.delivery.findFirst({ where: { id, endpoint: { projectId } } });
+  }
+
+  attempts(deliveryId: string): Promise<DeliveryAttempt[]> {
+    return this.db.deliveryAttempt.findMany({
+      where: { deliveryId },
+      orderBy: { attemptNo: "asc" },
+      take: 200,
+    });
+  }
+}
+
+
+
+================================================
+FILE: apps/api/src/modules/deliveries/deliveries.routes.ts
+================================================
+import { Router, type RequestHandler } from "express";
+import { parse, requireProject } from "../../lib/request.js";
+import { deliveryParams, listDeliveriesQuery } from "./deliveries.schemas.js";
+import type { DeliveriesService } from "./deliveries.service.js";
+
+export function createDeliveriesRouter(
+  service: DeliveriesService,
+  guards: RequestHandler[],
+): Router {
+  const router = Router({ mergeParams: true });
+  router.use(...guards, (_req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    next();
+  });
+
+  router.get("/deliveries", async (req, res) => {
+    const q = parse(listDeliveriesQuery, req.query);
+    const result = await service.list(
+      requireProject(req).id,
+      {
+        ...(q.status && { status: q.status }),
+        ...(q.endpointId && { endpointId: q.endpointId }),
+        ...(q.eventId && { eventId: q.eventId }),
+        ...(q.from && { from: new Date(q.from) }),
+        ...(q.to && { to: new Date(q.to) }),
+      },
+      q.cursor,
+      q.limit,
+    );
+    res.json(result);
+  });
+
+  router.get("/deliveries/:deliveryId/attempts", async (req, res) => {
+    const { deliveryId } = parse(deliveryParams, req.params);
+    const attempts = await service.attempts(requireProject(req).id, deliveryId);
+    res.json({ data: attempts });
+  });
+
+  return router;
+}
+
+
+
+================================================
+FILE: apps/api/src/modules/deliveries/deliveries.schemas.ts
+================================================
+import { z } from "zod";
+
+export const listDeliveriesQuery = z.object({
+  status: z.enum(["pending", "in_flight", "succeeded", "dead"]).optional(),
+  endpointId: z.string().min(1).max(64).optional(),
+  eventId: z.string().min(1).max(64).optional(),
+  from: z.iso.datetime().optional(),
+  to: z.iso.datetime().optional(),
+  cursor: z.string().max(512).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+});
+
+export const deliveryParams = z.object({ deliveryId: z.string().min(1).max(64) });
+
+
+
+================================================
+FILE: apps/api/src/modules/deliveries/deliveries.service.ts
+================================================
+import { NotFoundError } from "../../lib/errors.js";
+import { decodeCursor, encodeCursor } from "../../lib/cursor.js";
+import type { DeliveriesRepository, DeliveryFilter } from "./deliveries.repository.js";
+
+export class DeliveriesService {
+  constructor(private readonly repo: DeliveriesRepository) {}
+
+  async list(projectId: string, f: DeliveryFilter, cursorRaw: string | undefined, limit: number) {
+    const c = decodeCursor(cursorRaw);
+    const rows = await this.repo.list(
+      projectId,
+      f,
+      c ? { createdAt: new Date(c.createdAt), id: c.id } : null,
+      limit,
+    );
+    const hasMore = rows.length > limit;
+    const page = hasMore ? rows.slice(0, limit) : rows;
+    const last = page.at(-1);
+    return {
+      data: page,
+      nextCursor:
+        hasMore && last
+          ? encodeCursor({ createdAt: last.createdAt.toISOString(), id: last.id })
+          : null,
+    };
+  }
+
+  async attempts(projectId: string, deliveryId: string) {
+    const delivery = await this.repo.findOwned(projectId, deliveryId);
+    if (!delivery) throw new NotFoundError("Delivery not found");
+    return this.repo.attempts(deliveryId);
+  }
+}
+
+
+
+================================================
 FILE: apps/api/src/modules/endpoints/endpoint-address.ts
 ================================================
 import dns from "node:dns/promises";
@@ -10081,6 +10634,7 @@ import type { PostgresOutboxBus } from "@whk/event-bus";
 import { AppError } from "../../lib/errors.js";
 import type { AuditService } from "../audit/audit.service.js";
 import type { EventsRepository } from "./events.repository.js";
+import { captureTraceContext } from "@whk/observability";
 
 export const MAX_PAYLOAD_BYTES = 256 * 1024;
 
@@ -10121,6 +10675,7 @@ export class EventsService {
           topic: "events",
           key: projectId,
           payload: { projectId, type: input.type },
+          traceContext: captureTraceContext(),
         }),
     );
 
@@ -10654,6 +11209,74 @@ declare global {
 }
 
 export {};
+
+
+
+================================================
+FILE: apps/api/test/integration/deliveries.test.ts
+================================================
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createPrismaClient, type DbClient } from "@whk/db";
+import { DeliveriesRepository } from "../../src/modules/deliveries/deliveries.repository";
+import { DeliveriesService } from "../../src/modules/deliveries/deliveries.service";
+
+const url = process.env.DATABASE_URL;
+if (!url) throw new Error("DATABASE_URL is required");
+
+const db: DbClient = createPrismaClient(url);
+const svc = new DeliveriesService(new DeliveriesRepository(db));
+const email = "obs@test.local";
+let projectId: string;
+let eventId: string;
+
+beforeAll(async () => {
+  await db.user.deleteMany({ where: { email } });
+  const u = await db.user.create({ data: { email, passwordHash: "x" } });
+  projectId = (await db.project.create({ data: { name: "O", ownerId: u.id } })).id;
+  const ep = await db.endpoint.create({
+    data: { projectId, url: "https://hooks.example.com/o", eventTypes: ["*"] },
+  });
+  const ev = await db.event.create({
+    data: { projectId, type: "x", payload: {}, payloadHash: "h", idempotencyKey: "k1" },
+  });
+  eventId = ev.id;
+  const d = await db.delivery.create({
+    data: {
+      eventId,
+      endpointId: ep.id,
+      dedupeKey: `${eventId}:${ep.id}`,
+      status: "dead",
+      deadReason: "http_400",
+    },
+  });
+  await db.deliveryAttempt.create({
+    data: { deliveryId: d.id, attemptNo: 1, statusCode: 400, latencyMs: 12 },
+  });
+});
+
+afterAll(async () => {
+  await db.user.deleteMany({ where: { email } });
+  await db.$disconnect();
+});
+
+describe("why was event X not delivered", () => {
+  it("returns the dead delivery with its reason, filtered by event", async () => {
+    const page = await svc.list(projectId, { eventId }, undefined, 10);
+    expect(page.data).toHaveLength(1);
+    expect(page.data[0]).toMatchObject({ status: "dead", deadReason: "http_400" });
+  });
+
+  it("returns the attempt history with the status code", async () => {
+    const page = await svc.list(projectId, { eventId }, undefined, 10);
+    const attempts = await svc.attempts(projectId, page.data[0]!.id);
+    expect(attempts[0]).toMatchObject({ statusCode: 400, attemptNo: 1 });
+  });
+
+  it("hides deliveries from another tenant", async () => {
+    const page = await svc.list("other-project", { eventId }, undefined, 10);
+    expect(page.data).toHaveLength(0);
+  });
+});
 
 
 
@@ -11677,7 +12300,7 @@ export default defineConfig({
 FILE: apps/worker/src/main.ts
 ================================================
 import { parseArgs } from "node:util";
-import { createLogger } from "@whk/observability";
+import { createLogger, createMetrics } from "@whk/observability";
 import { loadEnv } from "./config/env";
 import { ROLE_STARTERS } from "./roles";
 import { parseRoles } from "./roles/parse-roles";
@@ -11703,9 +12326,11 @@ async function main(): Promise<void> {
     logger.fatal({ err: reason }, "unhandled rejection");
     process.exit(1);
   });
-
+  const metrics = createMetrics();
   const handles = await Promise.all(
-    roles.map((name) => ROLE_STARTERS[name]({ logger: logger.child({ role: name }), env })),
+    roles.map((name) =>
+      ROLE_STARTERS[name]({ logger: logger.child({ role: name }), env, metrics }),
+    ),
   );
 
   let stopping = false;
@@ -11895,7 +12520,7 @@ import {
   signPayload,
   type Classification,
 } from "@whk/domain";
-import type { Logger } from "@whk/observability";
+import { SpanKind, withRemoteParent, type Logger, type Metrics } from "@whk/observability";
 import type { DeliveryJobData } from "@whk/queue";
 import type { Dispatcher } from "undici";
 
@@ -11915,8 +12540,11 @@ export interface ProcessorDeps {
   keyRing: KeyRing;
   leaseMs: number;
   now: () => Date;
+  metrics: Metrics;
 
-  concurrency: { acquire: (endpointId: string) => Promise<Release> };
+  concurrency: {
+    acquire: (endpointId: string) => Promise<Release>;
+  };
 
   breaker: {
     acquireProbe: (endpointId: string) => Promise<Release | null>;
@@ -11938,12 +12566,14 @@ export interface ProcessorDeps {
   };
 
   rescheduleDelayMs: number;
+
   enqueueDelayed: (
     deliveryId: string,
     attemptNo: number,
     delayMs: number,
     tag?: string,
   ) => Promise<void>;
+
   random?: () => number;
 }
 
@@ -11961,96 +12591,128 @@ interface LoadedEndpoint {
   status: "active" | "user_paused" | "paused" | "half_open" | "disabled";
   pausedUntil: Date | null;
   rateLimitPerMin: number | null;
-  secrets: { id: string; version: number; ciphertext: string }[];
+  secrets: {
+    id: string;
+    version: number;
+    ciphertext: string;
+  }[];
 }
+
+type StateGate =
+  { kind: "open" } | { kind: "defer"; delayMs: number } | { kind: "dead"; reason: string };
 
 export function createProcessor(d: ProcessorDeps) {
   const random = d.random ?? Math.random;
 
   return async (job: { data: DeliveryJobData }): Promise<void> => {
-    const claimed = await claim(d, job.data.deliveryId);
-    if (!claimed) {
-      d.logger.debug({ deliveryId: job.data.deliveryId }, "claim missed; skipping");
-      return;
-    }
+    await withRemoteParent(job.data.trace, "delivery.process", SpanKind.CONSUMER, async () => {
+      await processOne(d, job.data.deliveryId, random);
+    });
+  };
+}
 
-    const endpoint = await loadEndpoint(d, claimed.endpointId);
-    if (!endpoint) {
-      await markDead(d, claimed.id, "endpoint_deleted", claimed.attemptCount);
-      return;
-    }
+async function processOne(
+  d: ProcessorDeps,
+  deliveryId: string,
+  random: () => number,
+): Promise<void> {
+  const claimed = await claim(d, deliveryId);
 
-    // Gate 1: endpoint state. Skips never consume retry budget.
-    const stateGate = gateByState(d, endpoint);
-    if (stateGate.kind === "dead") {
-      await markDead(d, claimed.id, stateGate.reason, claimed.attemptCount);
-      return;
-    }
-    if (stateGate.kind === "defer") {
-      await defer(d, claimed, stateGate.delayMs, "state");
-      return;
-    }
+  if (!claimed) {
+    d.logger.debug({ deliveryId }, "claim missed; skipping");
+    return;
+  }
 
-    // Gate 2: rate limit. Denied requests are rescheduled, not failed.
-    if (endpoint.rateLimitPerMin !== null) {
-      const decision = await d.rateLimiter.take(
-        endpoint.id,
-        endpoint.rateLimitPerMin,
-        d.now().getTime(),
-      );
-      if (!decision.allowed) {
-        await defer(d, claimed, Math.max(decision.retryAfterMs, MIN_DEFER_MS), "rl");
+  const endpoint = await loadEndpoint(d, claimed.endpointId);
+
+  if (!endpoint) {
+    await markDead(d, claimed.id, "endpoint_deleted", claimed.attemptCount);
+    return;
+  }
+
+  // Gate 1: endpoint state. Skips never consume retry budget.
+  const stateGate = gateByState(d, endpoint);
+
+  if (stateGate.kind === "dead") {
+    await markDead(d, claimed.id, stateGate.reason, claimed.attemptCount);
+    return;
+  }
+
+  if (stateGate.kind === "defer") {
+    await defer(d, claimed, stateGate.delayMs, "state");
+    return;
+  }
+
+  // Gate 2: rate limit. Denied requests are rescheduled, not failed.
+  if (endpoint.rateLimitPerMin !== null) {
+    const decision = await d.rateLimiter.take(
+      endpoint.id,
+      endpoint.rateLimitPerMin,
+      d.now().getTime(),
+    );
+
+    if (!decision.allowed) {
+      await defer(d, claimed, Math.max(decision.retryAfterMs, MIN_DEFER_MS), "rl");
+      return;
+    }
+  }
+
+  // Gate 3: per-endpoint concurrency slot.
+  const release = await d.concurrency.acquire(endpoint.id).catch(() => null);
+
+  if (!release) {
+    await defer(d, claimed, d.rescheduleDelayMs, "resched");
+    return;
+  }
+
+  let releaseProbe: Release | null = null;
+
+  try {
+    // Gate 4: only one half-open probe in flight across all workers.
+    if (endpoint.status === "half_open") {
+      releaseProbe = await d.breaker.acquireProbe(endpoint.id);
+
+      if (!releaseProbe) {
+        await defer(d, claimed, 15_000, "probe");
         return;
       }
     }
 
-    // Gate 3: per-endpoint concurrency slot.
-    const release = await d.concurrency.acquire(endpoint.id).catch(() => null);
-    if (!release) {
-      await defer(d, claimed, d.rescheduleDelayMs, "resched");
-      return;
-    }
-
-    let releaseProbe: Release | null = null;
+    await attempt(d, claimed, endpoint, random);
+  } finally {
     try {
-      // Gate 4: only one half-open probe in flight across all workers.
-      if (endpoint.status === "half_open") {
-        releaseProbe = await d.breaker.acquireProbe(endpoint.id);
-        if (!releaseProbe) {
-          await defer(d, claimed, 15_000, "probe");
-          return;
-        }
+      if (releaseProbe) {
+        await releaseProbe();
       }
-
-      await attempt(d, claimed, endpoint, random);
     } finally {
-      try {
-        if (releaseProbe) await releaseProbe();
-      } finally {
-        await release();
-      }
+      await release();
     }
-  };
+  }
 }
-
-type StateGate =
-  { kind: "open" } | { kind: "defer"; delayMs: number } | { kind: "dead"; reason: string };
 
 function gateByState(d: ProcessorDeps, e: LoadedEndpoint): StateGate {
   switch (e.status) {
     case "active":
     case "half_open":
       return { kind: "open" };
+
     case "disabled":
       return { kind: "dead", reason: "endpoint_disabled" };
+
     case "user_paused":
       // Held until the owner resumes. Recheck periodically; budget untouched.
       return { kind: "defer", delayMs: USER_PAUSE_RECHECK_MS };
+
     case "paused": {
       const now = d.now().getTime();
       const until = e.pausedUntil?.getTime() ?? now + d.rescheduleDelayMs;
-      return { kind: "defer", delayMs: Math.max(until - now, MIN_DEFER_MS) };
+
+      return {
+        kind: "defer",
+        delayMs: Math.max(until - now, MIN_DEFER_MS),
+      };
     }
+
     default: {
       const exhaustive: never = e.status;
       return exhaustive;
@@ -12063,25 +12725,45 @@ async function loadEndpoint(d: ProcessorDeps, id: string): Promise<LoadedEndpoin
     where: { id },
     include: {
       secrets: {
-        where: { OR: [{ expiresAt: null }, { expiresAt: { gt: d.now() } }] },
+        where: {
+          OR: [{ expiresAt: null }, { expiresAt: { gt: d.now() } }],
+        },
       },
     },
   });
+
   return row;
 }
 
 async function claim(d: ProcessorDeps, deliveryId: string): Promise<ClaimedDelivery | null> {
   const lockedUntil = new Date(d.now().getTime() + d.leaseMs);
+
   const rows = await d.db.$queryRaw<
-    { id: string; event_id: string; endpoint_id: string; attempt_count: number }[]
+    {
+      id: string;
+      event_id: string;
+      endpoint_id: string;
+      attempt_count: number;
+    }[]
   >`
     UPDATE deliveries
-    SET status = 'in_flight', locked_until = ${lockedUntil}, updated_at = now()
-    WHERE id = ${deliveryId} AND status = 'pending' AND next_attempt_at <= now()
+    SET
+      status = 'in_flight',
+      locked_until = ${lockedUntil},
+      updated_at = now()
+    WHERE
+      id = ${deliveryId}
+      AND status = 'pending'
+      AND next_attempt_at <= now()
     RETURNING id, event_id, endpoint_id, attempt_count
   `;
+
   const row = rows[0];
-  if (!row) return null;
+
+  if (!row) {
+    return null;
+  }
+
   return {
     id: row.id,
     eventId: row.event_id,
@@ -12096,7 +12778,9 @@ async function attempt(
   endpoint: LoadedEndpoint,
   random: () => number,
 ): Promise<void> {
-  const event = await d.db.event.findUniqueOrThrow({ where: { id: claimed.eventId } });
+  const event = await d.db.event.findUniqueOrThrow({
+    where: { id: claimed.eventId },
+  });
 
   const body = JSON.stringify({
     id: event.id,
@@ -12125,6 +12809,15 @@ async function attempt(
     now: d.now,
   });
 
+  // Record latency for every actual HTTP attempt.
+  d.metrics.attemptLatency.observe(
+    {
+      outcome:
+        result.outcome.kind === "response" ? String(result.outcome.status) : result.outcome.kind,
+    },
+    result.latencyMs / 1000,
+  );
+
   const attemptNo = claimed.attemptCount + 1;
 
   await d.db.deliveryAttempt.create({
@@ -12145,7 +12838,14 @@ async function attempt(
   if (decision.action === "succeeded") {
     await d.breaker.record(endpoint.id, { type: "success" });
   } else if (decision.action === "retry") {
-    await d.breaker.record(endpoint.id, { type: "failure", nowMs: d.now().getTime() });
+    d.metrics.endpointFailures.inc({
+      endpoint_id: endpoint.id,
+    });
+
+    await d.breaker.record(endpoint.id, {
+      type: "failure",
+      nowMs: d.now().getTime(),
+    });
   }
 
   await applyDecision(d, claimed, attemptNo, endpoint.id, decision, random);
@@ -12163,8 +12863,17 @@ async function applyDecision(
     case "succeeded":
       await d.db.delivery.update({
         where: { id: claimed.id },
-        data: { status: "succeeded", attemptCount: attemptNo, lockedUntil: null },
+        data: {
+          status: "succeeded",
+          attemptCount: attemptNo,
+          lockedUntil: null,
+        },
       });
+
+      d.metrics.deliveriesTotal.inc({
+        outcome: decision.action,
+      });
+
       return;
 
     case "retry": {
@@ -12172,12 +12881,16 @@ async function applyDecision(
         await markDead(d, claimed.id, `exhausted:${decision.reason}`, attemptNo);
         return;
       }
+
       const jitterSec = nextDelaySeconds(attemptNo, DEFAULT_BACKOFF, random);
+
       const delaySec =
         decision.retryAfterSeconds !== null
           ? Math.max(decision.retryAfterSeconds, jitterSec)
           : jitterSec;
+
       const delayMs = delaySec * 1000;
+
       await d.db.delivery.update({
         where: { id: claimed.id },
         data: {
@@ -12187,18 +12900,31 @@ async function applyDecision(
           lockedUntil: null,
         },
       });
+
+      d.metrics.deliveriesTotal.inc({
+        outcome: decision.action,
+      });
+
       await d.enqueueDelayed(claimed.id, attemptNo, delayMs);
+
       return;
     }
 
     case "dead":
       await markDead(d, claimed.id, decision.reason, attemptNo);
+
       if (decision.disableEndpoint) {
         await d.db.endpoint.updateMany({
-          where: { id: endpointId, status: { in: ["active", "half_open", "paused"] } },
+          where: {
+            id: endpointId,
+            status: {
+              in: ["active", "half_open", "paused"],
+            },
+          },
           data: { status: "disabled" },
         });
       }
+
       return;
 
     case "failure_redirect":
@@ -12207,6 +12933,7 @@ async function applyDecision(
 
     default: {
       const exhaustive: never = decision;
+
       throw new Error(`unreachable classification: ${JSON.stringify(exhaustive)}`);
     }
   }
@@ -12227,6 +12954,7 @@ async function defer(
       lockedUntil: null,
     },
   });
+
   await d.enqueueDelayed(claimed.id, claimed.attemptCount, delayMs, tag);
 }
 
@@ -12245,6 +12973,10 @@ async function markDead(
       lockedUntil: null,
       attemptCount: attemptNo,
     },
+  });
+
+  d.metrics.deliveriesTotal.inc({
+    outcome: "dead",
   });
 }
 
@@ -12461,7 +13193,7 @@ import { endpointWantsEvent } from "@whk/domain";
 import type { Logger } from "@whk/observability";
 import { claimOutboxBatch, type ClaimedOutboxRow } from "./outbox-poller";
 
-export type EnqueueFn = (deliveryId: string) => Promise<void>;
+export type EnqueueFn = (deliveryId: string, trace?: Record<string, string>) => Promise<void>;
 
 export interface FanoutDeps {
   db: DbClient;
@@ -12476,10 +13208,30 @@ interface EventPayloadShape {
   type: string;
 }
 
+interface PendingEnqueue {
+  id: string;
+  trace: Record<string, string> | undefined;
+}
+
 function isEventPayload(v: unknown): v is EventPayloadShape {
   if (typeof v !== "object" || v === null) return false;
+
   const r = v as Record<string, unknown>;
+
   return typeof r.projectId === "string" && typeof r.type === "string";
+}
+
+/**
+ * Converts persisted trace context into an OpenTelemetry carrier.
+ * Invalid or missing values produce undefined.
+ */
+function asCarrier(v: unknown): Record<string, string> | undefined {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [k, val] of Object.entries(v)) {
+    if (typeof val === "string") out[k] = val;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 export class FanoutService {
@@ -12487,7 +13239,7 @@ export class FanoutService {
 
   /** Returns the number of outbox rows processed in this batch. */
   async runOnce(): Promise<number> {
-    const toEnqueue: string[] = [];
+    const toEnqueue: PendingEnqueue[] = [];
 
     const processed = await claimOutboxBatch(
       this.d.db,
@@ -12500,55 +13252,104 @@ export class FanoutService {
       },
     );
 
-    // After commit only. A crash here leaves pending rows with no job; the reconciler closes it.
-    for (const deliveryId of toEnqueue) {
+    // Enqueue only after the database transaction commits.
+    // The reconciler recovers pending deliveries if a crash occurs here.
+    for (const item of toEnqueue) {
       try {
-        await this.d.enqueue(deliveryId);
+        await this.d.enqueue(item.id, item.trace);
       } catch (err) {
-        this.d.logger.error({ err, deliveryId }, "enqueue failed; reconciler will recover");
+        this.d.logger.error(
+          { err, deliveryId: item.id },
+          "enqueue failed; reconciler will recover",
+        );
       }
     }
+
     return processed;
   }
 
-  private async fanOutRow(tx: TxClient, row: ClaimedOutboxRow, out: string[]): Promise<void> {
+  private async fanOutRow(
+    tx: TxClient,
+    row: ClaimedOutboxRow,
+    out: PendingEnqueue[],
+  ): Promise<void> {
     if (!isEventPayload(row.payload)) {
       await this.markFailed(tx, row.id, "malformed outbox payload");
       return;
     }
 
     const endpoints = await tx.endpoint.findMany({
-      where: { projectId: row.payload.projectId, status: "active" },
-      select: { id: true, eventTypes: true },
+      where: {
+        projectId: row.payload.projectId,
+        status: "active",
+      },
+      select: {
+        id: true,
+        eventTypes: true,
+      },
     });
 
     const eventType = row.payload.type;
+
     const matched = endpoints.filter((e) => endpointWantsEvent(e.eventTypes, eventType));
 
     for (const endpoint of matched) {
       const dedupeKey = deliveryDedupeKey(row.eventId, endpoint.id);
+
       const inserted = await tx.$queryRaw<{ id: string }[]>`
-        INSERT INTO deliveries (id, event_id, endpoint_id, dedupe_key, status,
-                                attempt_count, next_attempt_at, created_at, updated_at)
-        VALUES (gen_random_uuid()::text, ${row.eventId}, ${endpoint.id}, ${dedupeKey},
-                'pending', 0, now(), now(), now())
+        INSERT INTO deliveries (
+          id,
+          event_id,
+          endpoint_id,
+          dedupe_key,
+          status,
+          attempt_count,
+          next_attempt_at,
+          created_at,
+          updated_at
+        )
+        VALUES (
+          gen_random_uuid()::text,
+          ${row.eventId},
+          ${endpoint.id},
+          ${dedupeKey},
+          'pending',
+          0,
+          now(),
+          now(),
+          now()
+        )
         ON CONFLICT (dedupe_key) DO NOTHING
         RETURNING id
       `;
+
       const created = inserted[0];
-      if (created) out.push(created.id);
+
+      if (created) {
+        out.push({
+          id: created.id,
+          trace: asCarrier(row.traceContext),
+        });
+      }
     }
 
     await tx.outboxMessage.update({
       where: { id: row.id },
-      data: { status: "published", publishedAt: new Date() },
+      data: {
+        status: "published",
+        publishedAt: new Date(),
+      },
     });
   }
 
   private async markFailed(tx: TxClient, id: string, reason: string): Promise<void> {
     await tx.outboxMessage.update({
       where: { id },
-      data: { status: "failed", lastError: reason, attempts: { increment: 1 } },
+      data: {
+        status: "failed",
+        lastError: reason,
+        attempts: { increment: 1 },
+      },
     });
   }
 }
@@ -12567,6 +13368,7 @@ export interface ClaimedOutboxRow {
   key: string;
   payload: unknown;
   attempts: number;
+  traceContext: unknown;
 }
 
 export type ClaimWork = (tx: TxClient, rows: readonly ClaimedOutboxRow[]) => Promise<void>;
@@ -12580,7 +13382,7 @@ export async function claimOutboxBatch(
   return db.$transaction(
     async (tx) => {
       const rows = await tx.$queryRaw<ClaimedOutboxRow[]>`
-        SELECT id, event_id AS "eventId", topic, key, payload, attempts
+        SELECT id, event_id AS "eventId", topic, key, payload, attempts, trace_context AS "traceContext"
         FROM outbox_messages
         WHERE status = 'pending' AND attempts < ${maxAttempts}
         ORDER BY created_at
@@ -12824,6 +13626,32 @@ export function createTokenBucket(redis: Redis): TokenBucket {
 
 
 ================================================
+FILE: apps/worker/src/maintenance/gauge.ts
+================================================
+import type { DbClient } from "@whk/db";
+import type { Metrics } from "@whk/observability";
+
+/** One cheap query per gauge. All use indexed columns (status + next_attempt_at, status + created_at). */
+export async function refreshGauges(db: DbClient, m: Metrics, now: Date): Promise<void> {
+  const [oldest] = await db.$queryRaw<{ age: number | null }[]>`
+    SELECT EXTRACT(EPOCH FROM (${now}::timestamptz - MIN(next_attempt_at)))::float AS age
+    FROM deliveries WHERE status = 'pending' AND next_attempt_at <= ${now}
+  `;
+  m.oldestPendingAgeSeconds.set(Math.max(0, oldest?.age ?? 0));
+
+  const [outbox] = await db.$queryRaw<{ lag: number | null }[]>`
+    SELECT EXTRACT(EPOCH FROM (${now}::timestamptz - MIN(created_at)))::float AS lag
+    FROM outbox_messages WHERE status = 'pending'
+  `;
+  m.outboxLagSeconds.set(Math.max(0, outbox?.lag ?? 0));
+
+  const dead = await db.delivery.count({ where: { status: "dead" } });
+  m.dlqSize.set(dead);
+}
+
+
+
+================================================
 FILE: apps/worker/src/maintenance/reaper.ts
 ================================================
 import type { DbClient } from "@whk/db";
@@ -12915,6 +13743,7 @@ import { loadKeyRing } from "../delivery/secret-crypto";
 import { createBreaker } from "../health/circuit-breaker";
 import { createTokenBucket } from "../health/rate-limiter";
 import type { RoleContext, RoleHandle } from "./types";
+import { createMetrics } from "@whk/observability";
 
 export function startDeliveryRole(ctx: RoleContext): Promise<RoleHandle> {
   const { env, logger } = ctx;
@@ -12937,6 +13766,7 @@ export function startDeliveryRole(ctx: RoleContext): Promise<RoleHandle> {
   });
   const bucket = createTokenBucket(redis);
 
+  const metrics = createMetrics();
   const processor = createProcessor({
     db,
     logger,
@@ -12960,6 +13790,7 @@ export function startDeliveryRole(ctx: RoleContext): Promise<RoleHandle> {
         { jobId: `${deliveryId}:${tag}:${String(attemptNo)}`, delay: delayMs },
       );
     },
+    metrics,
   });
 
   const worker = createDeliveryWorker(redisFactory, processor, {
@@ -13009,7 +13840,7 @@ export function startFanoutRole(ctx: RoleContext): Promise<RoleHandle> {
   const service = new FanoutService({
     db,
     logger,
-    enqueue: (deliveryId) => enqueueDelivery(queue, deliveryId).then(() => undefined),
+    enqueue: (deliveryId, trace) => enqueueDelivery(queue, deliveryId, trace).then(() => undefined),
     batchSize: 50,
     maxAttempts: 5,
   });
@@ -13064,13 +13895,16 @@ export const ROLE_STARTERS: Record<RoleName, RoleStarter> = {
 ================================================
 FILE: apps/worker/src/roles/maintenance.role.ts
 ================================================
+import { createServer } from "node:http";
 import { Redis } from "ioredis";
 import { createPrismaClient } from "@whk/db";
 import { createDeliveryQueue } from "@whk/queue";
+import { createMetrics } from "@whk/observability";
 import { reapExpiredLeases } from "../maintenance/reaper";
 import { reconcileOnce } from "../maintenance/reconciler";
 import { createBreaker } from "../health/circuit-breaker";
 import type { RoleContext, RoleHandle } from "./types";
+import { refreshGauges } from "../maintenance/gauge";
 
 const RECONCILE_MS = 15_000;
 const REAP_MS = 30_000;
@@ -13078,6 +13912,7 @@ const BREAKER_TICK_MS = 15_000;
 
 export function startMaintenanceRole(ctx: RoleContext): Promise<RoleHandle> {
   const { env, logger } = ctx;
+
   const db = createPrismaClient(env.DATABASE_URL);
   const redisFactory = () => new Redis(env.REDIS_URL, { maxRetriesPerRequest: null });
   const redis = redisFactory();
@@ -13092,17 +13927,61 @@ export function startMaintenanceRole(ctx: RoleContext): Promise<RoleHandle> {
         logger.error({ err, job: name }, "maintenance job failed");
       });
     };
+
     tick();
     timers.push(setInterval(tick, ms));
   };
 
+  every(15_000, () => refreshGauges(db, ctx.metrics, new Date()), "gauges");
   every(REAP_MS, () => reapExpiredLeases({ db, logger, now: () => new Date() }), "reaper");
+
   every(RECONCILE_MS, () => reconcileOnce({ db, logger, queue, batchSize: 200 }), "reconciler");
+
   every(BREAKER_TICK_MS, () => breaker.tick(Date.now()), "breaker-tick");
+
+  // Metrics endpoint
+  const metrics = createMetrics();
+
+  const server = createServer((req, res) => {
+    if (req.url !== "/metrics") {
+      res.statusCode = 404;
+      res.end();
+      return;
+    }
+
+    void metrics.registry
+      .metrics()
+      .then((text) => {
+        res.setHeader("content-type", metrics.registry.contentType);
+        res.end(text);
+      })
+      .catch((err: unknown) => {
+        logger.error({ err }, "failed to collect metrics");
+        res.statusCode = 500;
+        res.end("Failed to collect metrics");
+      });
+  });
+
+  const metricsPort = Number(process.env.METRICS_PORT ?? 9464);
+  server.listen(metricsPort);
 
   return Promise.resolve({
     stop: async (): Promise<void> => {
-      for (const t of timers) clearInterval(t);
+      for (const timer of timers) {
+        clearInterval(timer);
+      }
+
+      await new Promise<void>((resolve, reject) => {
+        server.close((err) => {
+          if (err) {
+            reject(err);
+            return;
+          }
+
+          resolve();
+        });
+      });
+
       await queue.close();
       await redis.quit();
       await db.$disconnect();
@@ -13176,12 +14055,13 @@ export function startStubRole(name: string, ctx: RoleContext): Promise<RoleHandl
 ================================================
 FILE: apps/worker/src/roles/types.ts
 ================================================
-import type { Logger } from "@whk/observability";
+import type { Logger, Metrics } from "@whk/observability";
 import type { WorkerEnv } from "../config/env";
 
 export interface RoleContext {
   logger: Logger;
   env: WorkerEnv;
+  metrics: Metrics;
 }
 
 export interface RoleHandle {
@@ -13683,6 +14563,36 @@ describe("reapExpiredLeases", () => {
 
 
 ================================================
+FILE: infra/alerts/whk.rules.yml
+================================================
+groups:
+  - name: whk
+    rules:
+      - alert: OldestPendingDeliveryTooOld
+        expr: whk_oldest_pending_age_seconds > 300
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: "Deliveries backing up: oldest pending {{ $value }}s"
+          runbook: "docs/runbook.md#backlog"
+
+      - alert: DlqGrowing
+        expr: increase(whk_dlq_size[30m]) > 50
+        for: 10m
+        labels: { severity: warn }
+        annotations:
+          summary: "Dead-letter queue grew by more than 50 in 30m"
+
+      - alert: OutboxLagHigh
+        expr: whk_outbox_lag_seconds > 60
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: "Outbox not draining; fan-out may be down"
+
+
+
+================================================
 FILE: infra/alerts/.gitkeep
 ================================================
 [Empty file]
@@ -13698,6 +14608,21 @@ FILE: infra/docker/.gitkeep
 FILE: infra/grafana/.gitkeep
 ================================================
 [Empty file]
+
+
+================================================
+FILE: infra/prometheus/prometheus.yml
+================================================
+global:
+  scrape_interval: 15s
+rule_files:
+  - /etc/prometheus/alerts/whk.rules.yml
+scrape_configs:
+  - job_name: api
+    static_configs: [{ targets: ["api:3000"] }]
+  - job_name: worker
+    static_configs: [{ targets: ["worker:9464"] }]
+
 
 
 ================================================
@@ -15612,7 +16537,12 @@ FILE: packages/observability/package.json
     "test": "vitest run"
   },
   "dependencies": {
-    "pino": "^9.5.0"
+    "pino": "^9.5.0",
+    "prom-client": "^15.1.3",
+    "@opentelemetry/api": "^1.9.0",
+    "@opentelemetry/sdk-trace-base": "^1.28.0",
+    "@opentelemetry/sdk-trace-node": "^1.28.0",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.55.0"
   },
   "devDependencies": {
     "@types/node": "^22.9.0",
@@ -15653,7 +16583,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 
 export interface RequestContext {
   requestId: string;
-  traceId?: string; // populated in Phase 7 (OpenTelemetry)
+  traceId?: string;
 }
 
 const storage = new AsyncLocalStorage<RequestContext>();
@@ -15673,6 +16603,9 @@ FILE: packages/observability/src/index.ts
 ================================================
 export { getContext, runWithContext, type RequestContext } from "./context";
 export { createLogger, type CreateLoggerOptions, type Logger } from "./logger";
+export { createMetrics, type Metrics } from "./metrics";
+export * from "./tracing";
+export { SpanKind } from "@opentelemetry/api";
 
 
 
@@ -15721,6 +16654,136 @@ export function createLogger(opts: CreateLoggerOptions): Logger {
   }
 
   return pino(options, opts.destination);
+}
+
+
+
+================================================
+FILE: packages/observability/src/metrics.ts
+================================================
+import { Counter, Gauge, Histogram, Registry, collectDefaultMetrics } from "prom-client";
+
+export interface Metrics {
+  registry: Registry;
+  deliveriesTotal: Counter<"outcome">;
+  attemptLatency: Histogram<"outcome">;
+  queueDepth: Gauge<"queue">;
+  oldestPendingAgeSeconds: Gauge;
+  outboxLagSeconds: Gauge;
+  dlqSize: Gauge;
+  endpointFailures: Counter<"endpoint_id">;
+}
+
+export function createMetrics(): Metrics {
+  const registry = new Registry();
+  collectDefaultMetrics({ register: registry });
+
+  return {
+    registry,
+    deliveriesTotal: new Counter({
+      name: "whk_deliveries_total",
+      help: "Delivery attempt outcomes",
+      labelNames: ["outcome"] as const,
+      registers: [registry],
+    }),
+    attemptLatency: new Histogram({
+      name: "whk_attempt_latency_seconds",
+      help: "Latency of delivery attempts",
+      labelNames: ["outcome"] as const,
+      buckets: [0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30],
+      registers: [registry],
+    }),
+    queueDepth: new Gauge({
+      name: "whk_queue_depth",
+      help: "BullMQ waiting jobs",
+      labelNames: ["queue"] as const,
+      registers: [registry],
+    }),
+    oldestPendingAgeSeconds: new Gauge({
+      name: "whk_oldest_pending_age_seconds",
+      help: "Age of the oldest due pending delivery. Best single health signal.",
+      registers: [registry],
+    }),
+    outboxLagSeconds: new Gauge({
+      name: "whk_outbox_lag_seconds",
+      help: "Age of the oldest unpublished outbox row",
+      registers: [registry],
+    }),
+    dlqSize: new Gauge({
+      name: "whk_dlq_size",
+      help: "Deliveries in dead status",
+      registers: [registry],
+    }),
+    endpointFailures: new Counter({
+      name: "whk_endpoint_failures_total",
+      help: "Retryable failures per endpoint",
+      labelNames: ["endpoint_id"] as const,
+      registers: [registry],
+    }),
+  };
+}
+
+
+
+================================================
+FILE: packages/observability/src/tracing.ts
+================================================
+import { context, propagation, trace, type Span, type SpanKind } from "@opentelemetry/api";
+import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node";
+import { BatchSpanProcessor } from "@opentelemetry/sdk-trace-base";
+import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-http";
+import { runWithContext, getContext } from "./context";
+
+export interface TracingOptions {
+  serviceName: string;
+  /** Empty = no exporter; spans still exist so trace ids reach logs. */
+  otlpEndpoint?: string | undefined;
+}
+
+export function initTracing(opts: TracingOptions): NodeTracerProvider {
+  const spanProcessors = opts.otlpEndpoint
+    ? [new BatchSpanProcessor(new OTLPTraceExporter({ url: opts.otlpEndpoint }))]
+    : [];
+
+  const provider = new NodeTracerProvider({
+    spanProcessors,
+  });
+
+  provider.register();
+
+  return provider;
+}
+
+export const tracer = trace.getTracer("whk");
+
+/** Serialize the current span into a carrier stored in outbox rows or job data. */
+export function captureTraceContext(): Record<string, string> {
+  const carrier: Record<string, string> = {};
+  propagation.inject(context.active(), carrier);
+  return carrier;
+}
+
+/** Restore a parent context from a carrier and run fn inside it, with traceId in log context. */
+export function withRemoteParent<T>(
+  carrier: Record<string, string> | undefined,
+  name: string,
+  kind: SpanKind,
+  fn: (span: Span) => Promise<T>,
+): Promise<T> {
+  const parent = propagation.extract(context.active(), carrier ?? {});
+  return context.with(parent, () =>
+    tracer.startActiveSpan(name, { kind }, async (span) => {
+      const traceId = span.spanContext().traceId;
+      const prev = getContext();
+      try {
+        return await runWithContext({ requestId: prev?.requestId ?? traceId, traceId }, () =>
+          fn(span),
+        );
+      } finally {
+        span.end();
+      }
+    }),
+  );
 }
 
 
@@ -15775,6 +16838,30 @@ describe("createLogger", () => {
     );
     expect(lines[0]).not.toContain("hunter2");
     expect(lines[0]).toContain("[REDACTED]");
+  });
+});
+
+
+
+================================================
+FILE: packages/observability/test/unit/metrics.test.ts
+================================================
+import { describe, expect, it } from "vitest";
+import { createMetrics } from "../../src";
+
+describe("metrics registry", () => {
+  it("exposes the delivery counter in text format", async () => {
+    const m = createMetrics();
+    m.deliveriesTotal.inc({ outcome: "succeeded" });
+    const text = await m.registry.metrics();
+    expect(text).toContain('whk_deliveries_total{outcome="succeeded"} 1');
+  });
+
+  it("uses an isolated registry per call", async () => {
+    const a = createMetrics();
+    const b = createMetrics();
+    a.dlqSize.set(5);
+    expect(await b.registry.getSingleMetricAsString("whk_dlq_size")).toContain("whk_dlq_size 0");
   });
 });
 
@@ -15849,8 +16936,9 @@ export function createDeliveryQueue(connection: ConnectionFactory): Queue<Delive
 export function enqueueDelivery(
   queue: Queue<DeliveryJobData>,
   deliveryId: string,
+  trace?: Record<string, string>,
 ): Promise<unknown> {
-  const data = deliveryJobSchema.parse({ deliveryId });
+  const data = deliveryJobSchema.parse({ deliveryId, trace });
   // jobId = deliveryId makes enqueue idempotent: duplicate adds are no-ops.
   return queue.add("deliver", data, { jobId: deliveryId });
 }
@@ -15898,12 +16986,9 @@ FILE: packages/queue/src/payload.ts
 ================================================
 import { z } from "zod";
 
-/**
- * Job data is a pointer, never the payload. Postgres is the source of truth;
- * BullMQ only carries the delivery id so a stale job cannot send stale data.
- */
 export const deliveryJobSchema = z.object({
   deliveryId: z.string().min(1).max(64),
+  trace: z.record(z.string(), z.string()).optional(),
 });
 
 export type DeliveryJobData = z.infer<typeof deliveryJobSchema>;

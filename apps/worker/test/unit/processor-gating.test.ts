@@ -65,6 +65,11 @@ function build(endpoint: Record<string, unknown>) {
     },
     rescheduleDelayMs: 2000,
     enqueueDelayed,
+    metrics: {
+      deliveriesTotal: { inc: vi.fn() },
+      attemptLatency: { observe: vi.fn() },
+      endpointFailures: { inc: vi.fn() },
+    } as never,
   });
 
   return { processor, db, send, enqueueDelayed };
@@ -187,6 +192,11 @@ describe("processor gates never consume retry budget", () => {
       },
       rescheduleDelayMs: 2000,
       enqueueDelayed,
+      metrics: {
+        deliveriesTotal: { inc: vi.fn() },
+        attemptLatency: { observe: vi.fn() },
+        endpointFailures: { inc: vi.fn() },
+      } as never,
     });
 
     await processor({ data: { deliveryId: "d1" } });

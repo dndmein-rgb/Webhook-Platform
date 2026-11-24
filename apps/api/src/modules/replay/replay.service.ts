@@ -16,7 +16,7 @@ export interface ReplayResult {
   replayId: string;
   deliveryIds: string[];
 }
-
+export const MAX_RANGE_REPLAY = 5_000;
 export class ReplayService {
   constructor(
     private readonly db: DbClient,
@@ -98,5 +98,34 @@ export class ReplayService {
     });
 
     return { replayId, deliveryIds: created.map((c) => c.id) };
+  }
+
+  /** Replay every delivery for an endpoint created in [from, to]. Hard-capped. */
+  async replayRange(
+    projectId: string,
+    endpointId: string,
+    from: Date,
+    to: Date,
+    actorId: string,
+    meta: RequestMeta,
+  ): Promise<ReplayResult> {
+    const rows = await this.db.delivery.findMany({
+      where: {
+        endpoint: { id: endpointId, projectId },
+        status: "dead",
+        createdAt: { gte: from, lte: to },
+      },
+      select: { id: true, eventId: true, endpointId: true },
+      take: MAX_RANGE_REPLAY + 1,
+    });
+    if (rows.length > MAX_RANGE_REPLAY) {
+      throw new AppError(
+        422,
+        "replay_range_too_large",
+        `Range exceeds ${String(MAX_RANGE_REPLAY)} deliveries`,
+      );
+    }
+    if (rows.length === 0) throw new NotFoundError("No deliveries in range");
+    return this.createReplay(rows, projectId, actorId, meta);
   }
 }

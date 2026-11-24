@@ -33,5 +33,19 @@ export function createReplayRouter(service: ReplayService, guards: RequestHandle
     res.status(202).json(result);
   });
 
+  router.post("/endpoints/:endpointId/replay", async (req, res) => {
+    const { endpointId } = parse(z.object({ endpointId: z.string().min(1).max(64) }), req.params);
+    const q = parse(z.object({ from: z.iso.datetime(), to: z.iso.datetime() }), req.body);
+    const result = await service.replayRange(
+      requireProject(req).id,
+      endpointId,
+      new Date(q.from),
+      new Date(q.to),
+      requireUserId(req),
+      { ip: clientIp(req), userAgent: userAgentOf(req) },
+    );
+    res.status(202).json(result);
+  });
+
   return router;
 }
