@@ -137,16 +137,15 @@ export class EndpointsService {
   }
 
   pause(projectId: string, id: string, actorId: string, meta: RequestMeta): Promise<Endpoint> {
-    return this.transition(projectId, id, "paused", ["active"], "pause", actorId, meta);
+    return this.transition(projectId, id, "user_paused", ["active"], "pause", actorId, meta);
   }
 
   resume(projectId: string, id: string, actorId: string, meta: RequestMeta): Promise<Endpoint> {
-    // Resuming a disabled endpoint is a user action: they fixed their server.
     return this.transition(
       projectId,
       id,
       "active",
-      ["paused", "disabled"],
+      ["user_paused", "disabled"],
       "resume",
       actorId,
       meta,
@@ -165,6 +164,11 @@ export class EndpointsService {
     const current = await this.get(projectId, id);
     if (current.status === to) return current; // idempotent
 
+    if (action === "resume" && (current.status === "paused" || current.status === "half_open")) {
+      throw new ConflictError(
+        "Endpoint is recovering automatically from failures; resume is not available yet",
+      );
+    }
     if (!allowedFrom.includes(current.status)) {
       throw new ConflictError(`Cannot ${action} an endpoint that is ${current.status}`);
     }

@@ -45,6 +45,8 @@ import { createEventsController } from "./modules/events/events.controller.js";
 import { createEventsRouter } from "./modules/events/events.routes.js";
 import type { EventsService } from "./modules/events/events.service.js";
 import { authenticateApiKey } from "./middleware/authenticate-api-key.js";
+import { createReplayRouter } from "./modules/replay/replay.routes.js";
+import type { ReplayService } from "./modules/replay/replay.service.js";
 
 export interface AppDeps {
   env: Env;
@@ -57,6 +59,7 @@ export interface AppDeps {
   apiKeys: ApiKeysService;
   endpoints: EndpointsService;
   events: EventsService;
+  replay: ReplayService;
 }
 
 export function createApp(d: AppDeps): Express {
@@ -173,6 +176,8 @@ export function createApp(d: AppDeps): Express {
       ingest: [apiKeyAuth, requireApiKeyForProject(), requireScope("events:write")],
     }),
   );
+
+  app.use("/v1/projects/:projectId", createReplayRouter(d.replay, [authenticate, requireOwner]));
 
   // ── 404 + Error handler ───────────────────────────────────
 

@@ -77,12 +77,15 @@ Directory structure:
     │   │   │   │   │   ├── health.controller.ts
     │   │   │   │   │   ├── health.routes.ts
     │   │   │   │   │   └── health.service.ts
-    │   │   │   │   └── projects/
-    │   │   │   │       ├── projects.controller.ts
-    │   │   │   │       ├── projects.repository.ts
-    │   │   │   │       ├── projects.routes.ts
-    │   │   │   │       ├── projects.schemas.ts
-    │   │   │   │       └── projects.service.ts
+    │   │   │   │   ├── projects/
+    │   │   │   │   │   ├── projects.controller.ts
+    │   │   │   │   │   ├── projects.repository.ts
+    │   │   │   │   │   ├── projects.routes.ts
+    │   │   │   │   │   ├── projects.schemas.ts
+    │   │   │   │   │   └── projects.service.ts
+    │   │   │   │   └── replay/
+    │   │   │   │       ├── replay.routes.ts
+    │   │   │   │       └── replay.service.ts
     │   │   │   └── types/
     │   │   │       └── express.d.ts
     │   │   └── test/
@@ -123,6 +126,9 @@ Directory structure:
     │       │   ├── fanout/
     │       │   │   ├── fanout.service.ts
     │       │   │   └── outbox-poller.ts
+    │       │   ├── health/
+    │       │   │   ├── circuit-breaker.ts
+    │       │   │   └── rate-limiter.ts
     │       │   ├── maintenance/
     │       │   │   ├── reaper.ts
     │       │   │   └── reconciler.ts
@@ -172,7 +178,8 @@ Directory structure:
     │   │   │   ├── index.ts
     │   │   │   ├── payload-hash.ts
     │   │   │   ├── signing.ts
-    │   │   │   └── ssrf-rules.ts
+    │   │   │   ├── ssrf-rules.ts
+    │   │   │   └── state-machine.ts
     │   │   └── test/
     │   │       └── unit/
     │   │           ├── assert-never.test.ts
@@ -10450,6 +10457,120 @@ export class ProjectsService {
 
 
 ================================================
+FILE: apps/api/src/modules/replay/replay.routes.ts
+================================================
+import { Router, type RequestHandler } from "express";
+import { z } from "zod";
+import { parse, requireProject, requireUserId, clientIp, userAgentOf } from "../../lib/request.js";
+import type { ReplayService } from "./replay.service.js";
+
+const deliveryParams = z.object({ deliveryId: z.string().min(1).max(64) });
+const eventParams = z.object({ eventId: z.string().min(1).max(64) });
+
+export function createReplayRouter(service: ReplayService, guards: RequestHandler[]): Router {
+  const router = Router({ mergeParams: true });
+  router.use(...guards);
+
+  router.post("/deliveries/:deliveryId/replay", async (req, res) => {
+    const { deliveryId } = parse(deliveryParams, req.params);
+    const r = await service.replayDelivery(requireProject(req).id, deliveryId, requireUserId(req), {
+      ip: clientIp(req),
+      userAgent: userAgentOf(req),
+    });
+    res.status(202).json(r);
+  });
+
+  router.post("/events/:eventId/replay", async (req, res) => {
+    const { eventId } = parse(eventParams, req.params);
+    const r = await service.replayEvent(requireProject(req).id, eventId, requireUserId(req), {
+      ip: clientIp(req),
+      userAgent: userAgentOf(req),
+    });
+    res.status(202).json(r);
+  });
+
+  return router;
+}
+
+
+================================================
+FILE: apps/api/src/modules/replay/replay.service.ts
+================================================
+import { randomUUID } from "node:crypto";
+import { deliveryDedupeKey, type DbClient } from "@whk/db";
+import { AppError, NotFoundError } from "../../lib/errors.js";
+import type { AuditService } from "../audit/audit.service.js";
+import type { RequestMeta } from "../auth/auth.service.js";
+
+export const MAX_EVENT_REPLAY_FANOUT = 500;
+
+export class ReplayService {
+  constructor(
+    private readonly db: DbClient,
+    private readonly audit: AuditService,
+  ) {}
+
+  /** Replay one delivery. Always creates a new row; never mutates the original. */
+  async replayDelivery(projectId: string, deliveryId: string, actorId: string, meta: RequestMeta) {
+    const original = await this.db.delivery.findFirst({
+      where: { id: deliveryId, endpoint: { projectId } },
+      select: { id: true, eventId: true, endpointId: true },
+    });
+    if (!original) throw new NotFoundError("Delivery not found");
+
+    return this.createReplay([original], projectId, actorId, meta);
+  }
+
+  /** Replay every delivery for an event. Capped; paced by the worker. */
+  async replayEvent(projectId: string, eventId: string, actorId: string, meta: RequestMeta) {
+    const rows = await this.db.delivery.findMany({
+      where: { eventId, event: { projectId } },
+      select: { id: true, eventId: true, endpointId: true },
+      take: MAX_EVENT_REPLAY_FANOUT + 1,
+    });
+    if (rows.length === 0) throw new NotFoundError("Event not found or has no deliveries");
+    if (rows.length > MAX_EVENT_REPLAY_FANOUT) {
+      throw new AppError(422, "replay_too_large", `Event has more than ${String(MAX_EVENT_REPLAY_FANOUT)} deliveries`);
+    }
+    return this.createReplay(rows, projectId, actorId, meta);
+  }
+
+  private async createReplay(
+    originals: { id: string; eventId: string; endpointId: string }[],
+    projectId: string,
+    actorId: string,
+    meta: RequestMeta,
+  ) {
+    const replayId = randomUUID();
+    const created = await this.db.delivery.createManyAndReturn({
+      data: originals.map((o) => ({
+        eventId: o.eventId,
+        endpointId: o.endpointId,
+        replayOfId: o.id,
+        dedupeKey: `${deliveryDedupeKey(o.eventId, o.endpointId)}:replay:${replayId}`,
+        status: "pending" as const,
+        attemptCount: 0,
+        nextAttemptAt: new Date(),
+      })),
+      select: { id: true },
+    });
+
+    await this.audit.record({
+      actorType: "user",
+      actorId,
+      projectId,
+      action: "delivery.replay",
+      resource: "delivery",
+      meta: { replayId, count: created.length },
+      ...meta,
+    });
+
+    return { replayId, deliveryIds: created.map((c) => c.id) };
+  }
+}
+
+
+================================================
 FILE: apps/api/src/types/express.d.ts
 ================================================
 import "express";
@@ -11495,6 +11616,7 @@ export function createConcurrencyCap(
 ================================================
 FILE: apps/worker/src/delivery/processor.ts
 ================================================
+
 import type { DbClient } from "@whk/db";
 import {
   classify,
@@ -11506,27 +11628,56 @@ import {
 } from "@whk/domain";
 import type { Logger } from "@whk/observability";
 import type { DeliveryJobData } from "@whk/queue";
-import { send } from "./sender";
 import type { Dispatcher } from "undici";
+
+import { send } from "./sender";
 import { decryptSecret, type KeyRing } from "./secret-crypto";
+
+type ReleaseLock = () => Promise<void>;
 
 export interface ProcessorDeps {
   db: DbClient;
   logger: Logger;
   dispatcher: Dispatcher;
   keyRing: KeyRing;
+
   leaseMs: number;
   now: () => Date;
+
   concurrency: {
-    acquire: (endpointId: string) => Promise<() => Promise<void>>;
+    acquire: (endpointId: string) => Promise<ReleaseLock>;
   };
+
+  breaker: {
+    acquireProbe: (endpointId: string) => Promise<ReleaseLock | null>;
+
+    recordOutcome: (
+      endpointId: string,
+      outcome: "success" | "failure",
+      nowMs: number,
+    ) => Promise<void>;
+  };
+
+  rateLimiter: {
+    take: (
+      endpointId: string,
+      limit: number,
+      nowMs: number,
+    ) => Promise<{
+      allowed: boolean;
+      retryAfterMs: number;
+    }>;
+  };
+
   rescheduleDelayMs: number;
+
   enqueueDelayed: (
     deliveryId: string,
     attemptNo: number,
     delayMs: number,
     tag?: string,
   ) => Promise<void>;
+
   random?: () => number;
 }
 
@@ -11535,6 +11686,20 @@ interface ClaimedDelivery {
   eventId: string;
   endpointId: string;
   attemptCount: number;
+}
+
+interface DeliveryEndpoint {
+  id: string;
+  url: string;
+  timeoutMs: number;
+  status: "active" | "paused" | "disabled" | "half_open";
+  pausedUntil: Date | null;
+  rateLimitPerMin: number | null;
+  secrets: {
+    id: string;
+    version: number;
+    ciphertext: string;
+  }[];
 }
 
 export function createProcessor(d: ProcessorDeps) {
@@ -11551,13 +11716,16 @@ export function createProcessor(d: ProcessorDeps) {
       return;
     }
 
-    // 2. Check endpoint state.
+    // 2. Load endpoint and valid secrets.
     const endpoint = await d.db.endpoint.findUnique({
       where: { id: claimed.endpointId },
       include: {
         secrets: {
           where: {
-            OR: [{ expiresAt: null }, { expiresAt: { gt: d.now() } }],
+            OR: [
+              { expiresAt: null },
+              { expiresAt: { gt: d.now() } },
+            ],
           },
         },
       },
@@ -11568,36 +11736,120 @@ export function createProcessor(d: ProcessorDeps) {
       return;
     }
 
-    if (endpoint.status !== "active") {
-      await releaseToPending(d, claimed.id, d.now(), false);
+    // 3. Check endpoint state.
+
+    // Permanently disabled endpoint.
+    if (endpoint.status === "disabled") {
+      await markDead(d, claimed.id, "endpoint_disabled", false);
       return;
     }
 
-    // 3. Acquire per-endpoint concurrency slot.
+    // Paused endpoint.
+    if (endpoint.status === "paused") {
+      const now = d.now();
+
+      const nextAt =
+        endpoint.pausedUntil && endpoint.pausedUntil > now
+          ? endpoint.pausedUntil
+          : new Date(now.getTime() + d.rescheduleDelayMs);
+
+      const delayMs = Math.max(nextAt.getTime() - now.getTime(), 250);
+
+      await deferDelivery(
+        d,
+        claimed,
+        new Date(now.getTime() + delayMs),
+        delayMs,
+        "breaker",
+      );
+
+      return;
+    }
+
+    // Half-open endpoints are allowed to execute only one probe.
+    // Active endpoints proceed normally.
+
+    // 4. Apply rate limiting before acquiring concurrency.
+    if (endpoint.rateLimitPerMin !== null) {
+      const decision = await d.rateLimiter.take(
+        endpoint.id,
+        endpoint.rateLimitPerMin,
+        d.now().getTime(),
+      );
+
+      if (!decision.allowed) {
+        const delayMs = Math.max(decision.retryAfterMs, 250);
+
+        await deferDelivery(
+          d,
+          claimed,
+          new Date(d.now().getTime() + delayMs),
+          delayMs,
+          "rl",
+        );
+
+        return;
+      }
+    }
+
+    // 5. Acquire endpoint concurrency slot.
     const release = await d.concurrency.acquire(endpoint.id).catch(() => null);
 
     if (!release) {
-      await releaseToPending(
+      await deferDelivery(
         d,
-        claimed.id,
+        claimed,
         new Date(d.now().getTime() + d.rescheduleDelayMs),
-        false,
+        d.rescheduleDelayMs,
+        "resched",
       );
-
-      await d.enqueueDelayed(claimed.id, claimed.attemptCount, d.rescheduleDelayMs, "resched");
 
       return;
     }
 
+    let releaseProbe: ReleaseLock | null = null;
+
     try {
+      // 6. Acquire distributed half-open probe lock.
+      if (endpoint.status === "half_open") {
+        releaseProbe = await d.breaker.acquireProbe(endpoint.id);
+
+        if (!releaseProbe) {
+          await deferDelivery(
+            d,
+            claimed,
+            new Date(d.now().getTime() + 15_000),
+            15_000,
+            "probe",
+          );
+
+          return;
+        }
+      }
+
+      // 7. Execute HTTP delivery.
       await attempt(d, claimed, endpoint, random);
     } finally {
-      await release();
+      // Always release the probe lock before the concurrency slot.
+      try {
+        if (releaseProbe) {
+          await releaseProbe();
+        }
+      } finally {
+        await release();
+      }
     }
   };
 }
 
-async function claim(d: ProcessorDeps, deliveryId: string): Promise<ClaimedDelivery | null> {
+// --------------------------------------------------
+// Claim
+// --------------------------------------------------
+
+async function claim(
+  d: ProcessorDeps,
+  deliveryId: string,
+): Promise<ClaimedDelivery | null> {
   const lockedUntil = new Date(d.now().getTime() + d.leaseMs);
 
   const rows = await d.db.$queryRaw<
@@ -11630,19 +11882,14 @@ async function claim(d: ProcessorDeps, deliveryId: string): Promise<ClaimedDeliv
   };
 }
 
+// --------------------------------------------------
+// HTTP attempt
+// --------------------------------------------------
+
 async function attempt(
   d: ProcessorDeps,
   claimed: ClaimedDelivery,
-  endpoint: {
-    id: string;
-    url: string;
-    timeoutMs: number;
-    secrets: {
-      id: string;
-      version: number;
-      ciphertext: string;
-    }[];
-  },
+  endpoint: DeliveryEndpoint,
   random: () => number,
 ): Promise<void> {
   const event = await d.db.event.findUniqueOrThrow({
@@ -11656,8 +11903,12 @@ async function attempt(
     createdAt: event.createdAt,
   });
 
-  const plaintextSecrets = endpoint.secrets.map((s) =>
-    decryptSecret(d.keyRing, s.ciphertext, `endpoint-secret:${endpoint.id}`),
+  const plaintextSecrets = endpoint.secrets.map((secret) =>
+    decryptSecret(
+      d.keyRing,
+      secret.ciphertext,
+      `endpoint-secret:${endpoint.id}`,
+    ),
   );
 
   const nowSec = Math.floor(d.now().getTime() / 1000);
@@ -11680,21 +11931,61 @@ async function attempt(
 
   const attemptNo = claimed.attemptCount + 1;
 
+  // Record the HTTP attempt.
   await d.db.deliveryAttempt.create({
     data: {
       deliveryId: claimed.id,
       attemptNo,
-      statusCode: result.outcome.kind === "response" ? result.outcome.status : null,
+      statusCode:
+        result.outcome.kind === "response"
+          ? result.outcome.status
+          : null,
       latencyMs: result.latencyMs,
       responseBody: result.responseBody,
-      errorType: result.outcome.kind === "response" ? null : result.outcome.kind,
+      errorType:
+        result.outcome.kind === "response"
+          ? null
+          : result.outcome.kind,
     },
   });
 
+  // Classify the HTTP result once.
   const decision: Classification = classify(result.outcome);
 
-  await applyDecision(d, claimed, attemptNo, endpoint.id, decision, random);
+  // 8. Notify circuit breaker.
+  //
+  // Successful delivery = breaker success.
+  // Retryable failure = breaker failure.
+  // Permanent rejection / redirect = neutral for this policy.
+  if (decision.action === "succeeded") {
+    await d.breaker.recordOutcome(
+      endpoint.id,
+      "success",
+      d.now().getTime(),
+    );
+  } else if (decision.action === "retry") {
+    await d.breaker.recordOutcome(
+      endpoint.id,
+      "failure",
+      d.now().getTime(),
+    );
+  }
+
+  // 9. Apply delivery decision.
+  await applyDecision(
+    d,
+    claimed,
+    attemptNo,
+    endpoint.id,
+    decision,
+    random,
+  );
 }
+
+// --------------------------------------------------
+// Decision handling
+// --------------------------------------------------
+
 
 async function applyDecision(
   d: ProcessorDeps,
@@ -11704,6 +11995,22 @@ async function applyDecision(
   decision: Classification,
   random: () => number,
 ): Promise<void> {
+  // Report the HTTP outcome to the circuit breaker exactly once.
+  const breakerEvent: "success" | "failure" | null =
+    decision.action === "succeeded"
+      ? "success"
+      : decision.action === "retry" || decision.action === "dead"
+        ? "failure"
+        : null;
+
+  if (breakerEvent !== null) {
+    await d.breaker.recordOutcome(
+      endpointId,
+      breakerEvent,
+      d.now().getTime(),
+    );
+  }
+
   switch (decision.action) {
     case "succeeded": {
       await d.db.delivery.update({
@@ -11714,12 +12021,20 @@ async function applyDecision(
           lockedUntil: null,
         },
       });
+
       return;
     }
 
     case "retry": {
       if (isExhausted(attemptNo, DEFAULT_BACKOFF)) {
-        await markDead(d, claimed.id, `exhausted:${decision.reason}`, false, attemptNo);
+        await markDead(
+          d,
+          claimed.id,
+          `exhausted:${decision.reason}`,
+          false,
+          attemptNo,
+        );
+
         return;
       }
 
@@ -11745,11 +12060,18 @@ async function applyDecision(
       });
 
       await d.enqueueDelayed(claimed.id, attemptNo, delayMs);
+
       return;
     }
 
     case "dead": {
-      await markDead(d, claimed.id, decision.reason, decision.disableEndpoint, attemptNo);
+      await markDead(
+        d,
+        claimed.id,
+        decision.reason,
+        false,
+        attemptNo,
+      );
 
       if (decision.disableEndpoint) {
         await d.db.endpoint.updateMany({
@@ -11762,11 +12084,19 @@ async function applyDecision(
           },
         });
       }
+
       return;
     }
 
     case "failure_redirect": {
-      await markDead(d, claimed.id, "redirect_not_followed", false, attemptNo);
+      await markDead(
+        d,
+        claimed.id,
+        "redirect_not_followed",
+        false,
+        attemptNo,
+      );
+
       return;
     }
 
@@ -11774,6 +12104,36 @@ async function applyDecision(
       throw new Error("unreachable classification");
   }
 }
+
+// --------------------------------------------------
+// Delayed rescheduling
+// --------------------------------------------------
+
+async function deferDelivery(
+  d: ProcessorDeps,
+  claimed: ClaimedDelivery,
+  nextAt: Date,
+  delayMs: number,
+  tag: string,
+): Promise<void> {
+  await releaseToPending(
+    d,
+    claimed.id,
+    nextAt,
+    false,
+  );
+
+  await d.enqueueDelayed(
+    claimed.id,
+    claimed.attemptCount,
+    delayMs,
+    tag,
+  );
+}
+
+// --------------------------------------------------
+// Dead delivery
+// --------------------------------------------------
 
 async function markDead(
   d: ProcessorDeps,
@@ -11796,6 +12156,10 @@ async function markDead(
   });
 }
 
+// --------------------------------------------------
+// Release delivery back to pending
+// --------------------------------------------------
+
 async function releaseToPending(
   d: ProcessorDeps,
   id: string,
@@ -11808,7 +12172,9 @@ async function releaseToPending(
       status: "pending",
       nextAttemptAt: nextAt,
       lockedUntil: null,
-      ...(consumeBudget ? { attemptCount: { increment: 1 } } : {}),
+      ...(consumeBudget
+        ? { attemptCount: { increment: 1 } }
+        : {}),
     },
   });
 }
@@ -12160,6 +12526,142 @@ export async function claimOutboxBatch(
   );
 }
 
+
+
+================================================
+FILE: apps/worker/src/health/circuit-breaker.ts
+================================================
+import type { DbClient } from "@whk/db";
+import { step, DEFAULT_BREAKER, type BreakerEvent, type BreakerConfig, type BreakerState } from "@whk/domain";
+import type { Logger } from "@whk/observability";
+import type { AuditWriter } from "./audit-writer";
+import type Redis from "ioredis";
+
+export interface BreakerDeps {
+  db: DbClient;
+  logger: Logger;
+  audit: AuditWriter;
+  cfg?: BreakerConfig;
+  probeTtlSeconds: number;
+  redis: Redis;
+}
+
+export function createBreaker(d: BreakerDeps) {
+  const cfg = d.cfg ?? DEFAULT_BREAKER;
+
+  return {
+    /** Serialized per endpoint with a row lock so concurrent outcomes don't race. */
+    async record(endpointId: string, event: BreakerEvent): Promise<void> {
+      await d.db.$transaction(async (tx) => {
+        const rows = await tx.$queryRaw<
+          { status: BreakerState; consecutive_failures: number; probe_failures: number; paused_until: Date | null }[]
+        >`SELECT status, consecutive_failures, probe_failures, paused_until
+          FROM endpoints WHERE id = ${endpointId} FOR UPDATE`;
+        const row = rows[0];
+        if (!row) return;
+
+        const { next, transition } = step(
+          {
+            state: row.status,
+            consecutiveFailures: row.consecutive_failures,
+            probeFailures: row.probe_failures,
+            pausedUntilMs: row.paused_until?.getTime() ?? null,
+          },
+          event,
+          cfg,
+        );
+
+        if (transition.type === "none") return;
+
+        await tx.endpoint.update({
+          where: { id: endpointId },
+          data: {
+            status: next.state,
+            consecutiveFailures: next.consecutiveFailures,
+            pausedUntil: next.pausedUntilMs ? new Date(next.pausedUntilMs) : null,
+          },
+        });
+
+        await d.audit.record({
+          actorType: "system",
+          action: `endpoint.breaker.${transition.type}`,
+          resource: "endpoint",
+          resourceId: endpointId,
+          meta: { from: row.status, to: next.state },
+        });
+        d.logger.warn({ endpointId, transition: transition.type, to: next.state }, "breaker transition");
+      });
+    },
+
+    /** Only one half-open probe in flight per endpoint. */
+    async tryAcquireProbe(endpointId: string): Promise<boolean> {
+      const ok = await d.redis.set(`breaker:probe:${endpointId}`, "1", "EX", d.probeTtlSeconds, "NX");
+      return ok === "OK";
+    },
+  };
+}
+
+
+================================================
+FILE: apps/worker/src/health/rate-limiter.ts
+================================================
+import type { Redis } from "ioredis";
+
+// KEYS[1] = bucket key; ARGV: capacity, refillPerSec, nowMs, cost
+// Returns [allowed (0/1), retryAfterMs]
+const TAKE_LUA = `
+local capacity = tonumber(ARGV[1])
+local refill = tonumber(ARGV[2])
+local now = tonumber(ARGV[3])
+local cost = tonumber(ARGV[4])
+
+local data = redis.call('HMGET', KEYS[1], 'tokens', 'ts')
+local tokens = tonumber(data[1]) or capacity
+local ts = tonumber(data[2]) or now
+
+local elapsed = math.max(0, now - ts) / 1000
+tokens = math.min(capacity, tokens + elapsed * refill)
+
+if tokens >= cost then
+  tokens = tokens - cost
+  redis.call('HMSET', KEYS[1], 'tokens', tokens, 'ts', now)
+  redis.call('PEXPIRE', KEYS[1], math.ceil(capacity / refill * 1000) + 1000)
+  return {1, 0}
+end
+
+redis.call('HMSET', KEYS[1], 'tokens', tokens, 'ts', now)
+redis.call('PEXPIRE', KEYS[1], math.ceil(capacity / refill * 1000) + 1000)
+local wait = math.ceil((cost - tokens) / refill * 1000)
+return {0, wait}
+`;
+
+export interface RateLimitDecision {
+  allowed: boolean;
+  retryAfterMs: number;
+}
+
+export interface TokenBucket {
+  take(endpointId: string, capacityPerMin: number, nowMs: number): Promise<RateLimitDecision>;
+}
+
+export function createTokenBucket(redis: Redis): TokenBucket {
+  return {
+    async take(endpointId, capacityPerMin, nowMs) {
+      const capacity = capacityPerMin;
+      const refillPerSec = capacityPerMin / 60;
+      const res = (await redis.eval(
+        TAKE_LUA,
+        1,
+        `rl:bucket:${endpointId}`,
+        String(capacity),
+        String(refillPerSec),
+        String(nowMs),
+        "1",
+      )) as [number, number];
+      return { allowed: res[0] === 1, retryAfterMs: res[1] };
+    },
+  };
+}
 
 
 ================================================
@@ -12771,6 +13273,7 @@ datasource db {
 enum EndpointStatus{
   active 
   paused
+  half_open
   disabled
   
   @@map("endpoint_status")
@@ -12868,9 +13371,13 @@ model Endpoint {
   eventTypes      String[]       @map("event_types")
   timeoutMs       Int            @default(10000) @map("timeout_ms")
   rateLimitPerMin Int?           @map("rate_limit_per_min")
+  // Circuit breaker bookkeeping
+  pausedUntil     DateTime?      @map("paused_until")
+  failureWindowStart DateTime?   @map("failure_window_start")
+  consecutiveFailures Int        @default(0) @map("consecutive_failures")
   createdAt       DateTime       @default(now()) @map("created_at")
   updatedAt       DateTime       @updatedAt @map("updated_at")
-
+  
   project Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
   secrets EndpointSecret[]
   deliveries Delivery[]
@@ -13317,6 +13824,8 @@ export * from "./signing";
 
 export * from "./backoff";
 
+export * from "./state-machine.js"
+
 
 
 ================================================
@@ -13658,6 +14167,128 @@ export function isPublicIp(ip: string): boolean {
   return false;
 }
 
+
+
+================================================
+FILE: packages/domain/src/state-machine.ts
+================================================
+import { assertNever } from "./assert-never";
+
+export type BreakerState = "active" | "paused" | "half_open" | "disabled";
+
+export interface BreakerConfig {
+  /** Consecutive failures that trip the breaker to paused. */
+  failureThreshold: number;
+  /** How long the breaker stays paused before a half-open probe. */
+  pauseMs: number;
+  /** Consecutive failed probes before disabling. */
+  maxProbeFailures: number;
+}
+
+export const DEFAULT_BREAKER: BreakerConfig = {
+  failureThreshold: 10,
+  pauseMs: 5 * 60_000,
+  maxProbeFailures: 3,
+};
+
+export interface BreakerSnapshot {
+  state: BreakerState;
+  consecutiveFailures: number;
+  probeFailures: number;
+  pausedUntilMs: number | null;
+}
+
+export type BreakerEvent =
+  | { type: "success" }
+  | { type: "failure"; nowMs: number }
+  | { type: "tick"; nowMs: number }
+  | { type: "manual_resume" };
+
+export type BreakerTransition =
+  | { type: "none" }
+  | { type: "paused"; until: number }
+  | { type: "half_open" }
+  | { type: "recovered" }
+  | { type: "disabled" };
+
+export interface BreakerStep {
+  next: BreakerSnapshot;
+  transition: BreakerTransition;
+}
+
+/**
+ * Pure. Given a snapshot and an event, returns the next snapshot and the
+ * transition label the caller must audit. No I/O.
+ */
+export function step(
+  s: BreakerSnapshot,
+  e: BreakerEvent,
+  cfg: BreakerConfig = DEFAULT_BREAKER,
+): BreakerStep {
+  const none = (next: BreakerSnapshot): BreakerStep => ({ next, transition: { type: "none" } });
+
+  switch (s.state) {
+    case "active": {
+      if (e.type === "success") return none({ ...s, consecutiveFailures: 0 });
+      if (e.type === "failure") {
+        const n = s.consecutiveFailures + 1;
+        if (n >= cfg.failureThreshold) {
+          const until = e.nowMs + cfg.pauseMs;
+          return {
+            next: { ...s, state: "paused", consecutiveFailures: n, probeFailures: 0, pausedUntilMs: until },
+            transition: { type: "paused", until },
+          };
+        }
+        return none({ ...s, consecutiveFailures: n });
+      }
+      return none(s);
+    }
+
+    case "paused": {
+      if (e.type === "manual_resume") {
+        return { next: { ...s, state: "active", consecutiveFailures: 0, pausedUntilMs: null }, transition: { type: "recovered" } };
+      }
+      if (e.type === "tick" && s.pausedUntilMs !== null && e.nowMs >= s.pausedUntilMs) {
+        return { next: { ...s, state: "half_open", pausedUntilMs: null }, transition: { type: "half_open" } };
+      }
+      return none(s);
+    }
+
+    case "half_open": {
+      if (e.type === "success") {
+        return { next: { state: "active", consecutiveFailures: 0, probeFailures: 0, pausedUntilMs: null }, transition: { type: "recovered" } };
+      }
+      if (e.type === "failure") {
+        const pf = s.probeFailures + 1;
+        if (pf >= cfg.maxProbeFailures) {
+          return { next: { ...s, state: "disabled", probeFailures: pf }, transition: { type: "disabled" } };
+        }
+        const until = e.nowMs + cfg.pauseMs;
+        
+            return {
+              next: {
+                ...s,
+                state: "paused",
+                probeFailures: pf,
+                pausedUntilMs: until,
+              },
+              transition: { type: "paused", until },
+            };
+          }
+      return none(s);
+    }
+
+    case "disabled": {
+      if (e.type === "manual_resume") {
+        return { next: { state: "active", consecutiveFailures: 0, probeFailures: 0, pausedUntilMs: null }, transition: { type: "recovered" } };
+      }
+      return none(s);
+    }
+
+    default:
+      return assertNever(s.state);
+  }
+}
 
 
 ================================================

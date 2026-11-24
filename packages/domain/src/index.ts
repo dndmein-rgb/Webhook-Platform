@@ -15,3 +15,5 @@ export * from "./classify";
 export * from "./signing";
 
 export * from "./backoff";
+
+export * from "./state-machine.js";

@@ -8,7 +8,8 @@ datasource db {
 }
 
 enum EndpointStatus{
-  active 
+  active
+  user_paused
   paused
   half_open
   disabled
@@ -110,7 +111,7 @@ model Endpoint {
   rateLimitPerMin Int?           @map("rate_limit_per_min")
   // Circuit breaker bookkeeping
   pausedUntil     DateTime?      @map("paused_until")
-  failureWindowStart DateTime?   @map("failure_window_start")
+  probeFailures       Int            @default(0) @map("probe_failures")
   consecutiveFailures Int        @default(0) @map("consecutive_failures")
   createdAt       DateTime       @default(now()) @map("created_at")
   updatedAt       DateTime       @updatedAt @map("updated_at")

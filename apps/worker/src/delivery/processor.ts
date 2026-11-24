@@ -9,9 +9,16 @@ import {
 } from "@whk/domain";
 import type { Logger } from "@whk/observability";
 import type { DeliveryJobData } from "@whk/queue";
-import { send } from "./sender";
 import type { Dispatcher } from "undici";
+
+import { send } from "./sender";
 import { decryptSecret, type KeyRing } from "./secret-crypto";
+
+type Release = () => Promise<void>;
+
+/** Delay used when a gate is closed for an unknown duration (user pause). */
+const USER_PAUSE_RECHECK_MS = 60_000;
+const MIN_DEFER_MS = 250;
 
 export interface ProcessorDeps {
   db: DbClient;
@@ -20,9 +27,28 @@ export interface ProcessorDeps {
   keyRing: KeyRing;
   leaseMs: number;
   now: () => Date;
-  concurrency: {
-    acquire: (endpointId: string) => Promise<() => Promise<void>>;
+
+  concurrency: { acquire: (endpointId: string) => Promise<Release> };
+
+  breaker: {
+    acquireProbe: (endpointId: string) => Promise<Release | null>;
+    record: (
+      endpointId: string,
+      event: { type: "success" } | { type: "failure"; nowMs: number },
+    ) => Promise<void>;
   };
+
+  rateLimiter: {
+    take: (
+      endpointId: string,
+      limitPerMin: number,
+      nowMs: number,
+    ) => Promise<{
+      allowed: boolean;
+      retryAfterMs: number;
+    }>;
+  };
+
   rescheduleDelayMs: number;
   enqueueDelayed: (
     deliveryId: string,
@@ -40,91 +66,134 @@ interface ClaimedDelivery {
   attemptCount: number;
 }
 
+interface LoadedEndpoint {
+  id: string;
+  url: string;
+  timeoutMs: number;
+  status: "active" | "user_paused" | "paused" | "half_open" | "disabled";
+  pausedUntil: Date | null;
+  rateLimitPerMin: number | null;
+  secrets: { id: string; version: number; ciphertext: string }[];
+}
+
 export function createProcessor(d: ProcessorDeps) {
   const random = d.random ?? Math.random;
 
   return async (job: { data: DeliveryJobData }): Promise<void> => {
-    const deliveryId = job.data.deliveryId;
-
-    // 1. Claim delivery.
-    const claimed = await claim(d, deliveryId);
-
+    const claimed = await claim(d, job.data.deliveryId);
     if (!claimed) {
-      d.logger.debug({ deliveryId }, "claim missed; skipping");
+      d.logger.debug({ deliveryId: job.data.deliveryId }, "claim missed; skipping");
       return;
     }
 
-    // 2. Check endpoint state.
-    const endpoint = await d.db.endpoint.findUnique({
-      where: { id: claimed.endpointId },
-      include: {
-        secrets: {
-          where: {
-            OR: [{ expiresAt: null }, { expiresAt: { gt: d.now() } }],
-          },
-        },
-      },
-    });
-
+    const endpoint = await loadEndpoint(d, claimed.endpointId);
     if (!endpoint) {
-      await markDead(d, claimed.id, "endpoint_deleted", false);
+      await markDead(d, claimed.id, "endpoint_deleted", claimed.attemptCount);
       return;
     }
 
-    if (endpoint.status !== "active") {
-      await releaseToPending(d, claimed.id, d.now(), false);
+    // Gate 1: endpoint state. Skips never consume retry budget.
+    const stateGate = gateByState(d, endpoint);
+    if (stateGate.kind === "dead") {
+      await markDead(d, claimed.id, stateGate.reason, claimed.attemptCount);
+      return;
+    }
+    if (stateGate.kind === "defer") {
+      await defer(d, claimed, stateGate.delayMs, "state");
       return;
     }
 
-    // 3. Acquire per-endpoint concurrency slot.
-    const release = await d.concurrency.acquire(endpoint.id).catch(() => null);
-
-    if (!release) {
-      await releaseToPending(
-        d,
-        claimed.id,
-        new Date(d.now().getTime() + d.rescheduleDelayMs),
-        false,
+    // Gate 2: rate limit. Denied requests are rescheduled, not failed.
+    if (endpoint.rateLimitPerMin !== null) {
+      const decision = await d.rateLimiter.take(
+        endpoint.id,
+        endpoint.rateLimitPerMin,
+        d.now().getTime(),
       );
+      if (!decision.allowed) {
+        await defer(d, claimed, Math.max(decision.retryAfterMs, MIN_DEFER_MS), "rl");
+        return;
+      }
+    }
 
-      await d.enqueueDelayed(claimed.id, claimed.attemptCount, d.rescheduleDelayMs, "resched");
-
+    // Gate 3: per-endpoint concurrency slot.
+    const release = await d.concurrency.acquire(endpoint.id).catch(() => null);
+    if (!release) {
+      await defer(d, claimed, d.rescheduleDelayMs, "resched");
       return;
     }
 
+    let releaseProbe: Release | null = null;
     try {
+      // Gate 4: only one half-open probe in flight across all workers.
+      if (endpoint.status === "half_open") {
+        releaseProbe = await d.breaker.acquireProbe(endpoint.id);
+        if (!releaseProbe) {
+          await defer(d, claimed, 15_000, "probe");
+          return;
+        }
+      }
+
       await attempt(d, claimed, endpoint, random);
     } finally {
-      await release();
+      try {
+        if (releaseProbe) await releaseProbe();
+      } finally {
+        await release();
+      }
     }
   };
 }
 
+type StateGate =
+  { kind: "open" } | { kind: "defer"; delayMs: number } | { kind: "dead"; reason: string };
+
+function gateByState(d: ProcessorDeps, e: LoadedEndpoint): StateGate {
+  switch (e.status) {
+    case "active":
+    case "half_open":
+      return { kind: "open" };
+    case "disabled":
+      return { kind: "dead", reason: "endpoint_disabled" };
+    case "user_paused":
+      // Held until the owner resumes. Recheck periodically; budget untouched.
+      return { kind: "defer", delayMs: USER_PAUSE_RECHECK_MS };
+    case "paused": {
+      const now = d.now().getTime();
+      const until = e.pausedUntil?.getTime() ?? now + d.rescheduleDelayMs;
+      return { kind: "defer", delayMs: Math.max(until - now, MIN_DEFER_MS) };
+    }
+    default: {
+      const exhaustive: never = e.status;
+      return exhaustive;
+    }
+  }
+}
+
+async function loadEndpoint(d: ProcessorDeps, id: string): Promise<LoadedEndpoint | null> {
+  const row = await d.db.endpoint.findUnique({
+    where: { id },
+    include: {
+      secrets: {
+        where: { OR: [{ expiresAt: null }, { expiresAt: { gt: d.now() } }] },
+      },
+    },
+  });
+  return row;
+}
+
 async function claim(d: ProcessorDeps, deliveryId: string): Promise<ClaimedDelivery | null> {
   const lockedUntil = new Date(d.now().getTime() + d.leaseMs);
-
   const rows = await d.db.$queryRaw<
-    {
-      id: string;
-      event_id: string;
-      endpoint_id: string;
-      attempt_count: number;
-    }[]
+    { id: string; event_id: string; endpoint_id: string; attempt_count: number }[]
   >`
     UPDATE deliveries
-    SET status = 'in_flight',
-        locked_until = ${lockedUntil},
-        updated_at = now()
-    WHERE id = ${deliveryId}
-      AND status = 'pending'
-      AND next_attempt_at <= now()
+    SET status = 'in_flight', locked_until = ${lockedUntil}, updated_at = now()
+    WHERE id = ${deliveryId} AND status = 'pending' AND next_attempt_at <= now()
     RETURNING id, event_id, endpoint_id, attempt_count
   `;
-
   const row = rows[0];
-
   if (!row) return null;
-
   return {
     id: row.id,
     eventId: row.event_id,
@@ -136,21 +205,10 @@ async function claim(d: ProcessorDeps, deliveryId: string): Promise<ClaimedDeliv
 async function attempt(
   d: ProcessorDeps,
   claimed: ClaimedDelivery,
-  endpoint: {
-    id: string;
-    url: string;
-    timeoutMs: number;
-    secrets: {
-      id: string;
-      version: number;
-      ciphertext: string;
-    }[];
-  },
+  endpoint: LoadedEndpoint,
   random: () => number,
 ): Promise<void> {
-  const event = await d.db.event.findUniqueOrThrow({
-    where: { id: claimed.eventId },
-  });
+  const event = await d.db.event.findUniqueOrThrow({ where: { id: claimed.eventId } });
 
   const body = JSON.stringify({
     id: event.id,
@@ -159,17 +217,15 @@ async function attempt(
     createdAt: event.createdAt,
   });
 
-  const plaintextSecrets = endpoint.secrets.map((s) =>
+  const secrets = endpoint.secrets.map((s) =>
     decryptSecret(d.keyRing, s.ciphertext, `endpoint-secret:${endpoint.id}`),
   );
 
-  const nowSec = Math.floor(d.now().getTime() / 1000);
-
   const headers = signPayload({
     messageId: claimed.id,
-    timestampSeconds: nowSec,
+    timestampSeconds: Math.floor(d.now().getTime() / 1000),
     body,
-    secrets: plaintextSecrets,
+    secrets,
   });
 
   const result = await send({
@@ -196,6 +252,14 @@ async function attempt(
 
   const decision: Classification = classify(result.outcome);
 
+  // Exactly one breaker outcome per real HTTP attempt.
+  // Permanent 4xx, 3xx, and 410 are not treated as endpoint health failures.
+  if (decision.action === "succeeded") {
+    await d.breaker.record(endpoint.id, { type: "success" });
+  } else if (decision.action === "retry") {
+    await d.breaker.record(endpoint.id, { type: "failure", nowMs: d.now().getTime() });
+  }
+
   await applyDecision(d, claimed, attemptNo, endpoint.id, decision, random);
 }
 
@@ -208,82 +272,81 @@ async function applyDecision(
   random: () => number,
 ): Promise<void> {
   switch (decision.action) {
-    case "succeeded": {
+    case "succeeded":
       await d.db.delivery.update({
         where: { id: claimed.id },
-        data: {
-          status: "succeeded",
-          attemptCount: attemptNo,
-          lockedUntil: null,
-        },
+        data: { status: "succeeded", attemptCount: attemptNo, lockedUntil: null },
       });
       return;
-    }
 
     case "retry": {
       if (isExhausted(attemptNo, DEFAULT_BACKOFF)) {
-        await markDead(d, claimed.id, `exhausted:${decision.reason}`, false, attemptNo);
+        await markDead(d, claimed.id, `exhausted:${decision.reason}`, attemptNo);
         return;
       }
-
-      const delaySeconds =
+      const jitterSec = nextDelaySeconds(attemptNo, DEFAULT_BACKOFF, random);
+      const delaySec =
         decision.retryAfterSeconds !== null
-          ? Math.max(
-              decision.retryAfterSeconds,
-              nextDelaySeconds(attemptNo, DEFAULT_BACKOFF, random),
-            )
-          : nextDelaySeconds(attemptNo, DEFAULT_BACKOFF, random);
-
-      const delayMs = delaySeconds * 1000;
-      const nextAt = new Date(d.now().getTime() + delayMs);
-
+          ? Math.max(decision.retryAfterSeconds, jitterSec)
+          : jitterSec;
+      const delayMs = delaySec * 1000;
       await d.db.delivery.update({
         where: { id: claimed.id },
         data: {
           status: "pending",
           attemptCount: attemptNo,
-          nextAttemptAt: nextAt,
+          nextAttemptAt: new Date(d.now().getTime() + delayMs),
           lockedUntil: null,
         },
       });
-
       await d.enqueueDelayed(claimed.id, attemptNo, delayMs);
       return;
     }
 
-    case "dead": {
-      await markDead(d, claimed.id, decision.reason, decision.disableEndpoint, attemptNo);
-
+    case "dead":
+      await markDead(d, claimed.id, decision.reason, attemptNo);
       if (decision.disableEndpoint) {
         await d.db.endpoint.updateMany({
-          where: {
-            id: endpointId,
-            status: "active",
-          },
-          data: {
-            status: "disabled",
-          },
+          where: { id: endpointId, status: { in: ["active", "half_open", "paused"] } },
+          data: { status: "disabled" },
         });
       }
       return;
-    }
 
-    case "failure_redirect": {
-      await markDead(d, claimed.id, "redirect_not_followed", false, attemptNo);
+    case "failure_redirect":
+      await markDead(d, claimed.id, "redirect_not_followed", attemptNo);
       return;
-    }
 
-    default:
-      throw new Error("unreachable classification");
+    default: {
+      const exhaustive: never = decision;
+      throw new Error(`unreachable classification: ${JSON.stringify(exhaustive)}`);
+    }
   }
+}
+
+/** Releases the delivery to pending without consuming retry budget. */
+async function defer(
+  d: ProcessorDeps,
+  claimed: ClaimedDelivery,
+  delayMs: number,
+  tag: string,
+): Promise<void> {
+  await d.db.delivery.update({
+    where: { id: claimed.id },
+    data: {
+      status: "pending",
+      nextAttemptAt: new Date(d.now().getTime() + delayMs),
+      lockedUntil: null,
+    },
+  });
+  await d.enqueueDelayed(claimed.id, claimed.attemptCount, delayMs, tag);
 }
 
 async function markDead(
   d: ProcessorDeps,
   id: string,
   reason: string,
-  _disableEndpoint: boolean,
-  attemptNo?: number,
+  attemptNo: number,
 ): Promise<void> {
   await d.db.delivery.update({
     where: { id },
@@ -292,26 +355,7 @@ async function markDead(
       deadReason: reason,
       deadAt: d.now(),
       lockedUntil: null,
-      ...(attemptNo !== undefined && {
-        attemptCount: attemptNo,
-      }),
-    },
-  });
-}
-
-async function releaseToPending(
-  d: ProcessorDeps,
-  id: string,
-  nextAt: Date,
-  consumeBudget: boolean,
-): Promise<void> {
-  await d.db.delivery.update({
-    where: { id },
-    data: {
-      status: "pending",
-      nextAttemptAt: nextAt,
-      lockedUntil: null,
-      ...(consumeBudget ? { attemptCount: { increment: 1 } } : {}),
+      attemptCount: attemptNo,
     },
   });
 }

@@ -6,6 +6,8 @@ import { createProcessor } from "../delivery/processor";
 import { createSsrfAgent } from "../delivery/ssrf-agent";
 import { createConcurrencyCap } from "../delivery/concurrency-cap";
 import { loadKeyRing } from "../delivery/secret-crypto";
+import { createBreaker } from "../health/circuit-breaker";
+import { createTokenBucket } from "../health/rate-limiter";
 import type { RoleContext, RoleHandle } from "./types";
 
 export function startDeliveryRole(ctx: RoleContext): Promise<RoleHandle> {
@@ -21,6 +23,13 @@ export function startDeliveryRole(ctx: RoleContext): Promise<RoleHandle> {
     connectTimeoutMs: 5_000,
   });
   const cap = createConcurrencyCap(redis, env.PER_ENDPOINT_CONCURRENCY, 120);
+  const breaker = createBreaker({
+    db,
+    redis,
+    logger,
+    probeTtlSeconds: 120,
+  });
+  const bucket = createTokenBucket(redis);
 
   const processor = createProcessor({
     db,
@@ -30,6 +39,13 @@ export function startDeliveryRole(ctx: RoleContext): Promise<RoleHandle> {
     leaseMs: env.DELIVERY_LEASE_MS,
     now: () => new Date(),
     concurrency: cap,
+    breaker: {
+      acquireProbe: (id) => breaker.acquireProbe(id),
+      record: (id, event) => breaker.record(id, event),
+    },
+    rateLimiter: {
+      take: (id, limit, nowMs) => bucket.take(id, limit, nowMs),
+    },
     rescheduleDelayMs: 2_000,
     enqueueDelayed: async (deliveryId, attemptNo, delayMs, tag = "retry") => {
       await queue.add(
