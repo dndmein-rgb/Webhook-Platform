@@ -10,6 +10,7 @@ datasource db {
 enum EndpointStatus{
   active 
   paused
+  half_open
   disabled
   
   @@map("endpoint_status")
@@ -107,9 +108,13 @@ model Endpoint {
   eventTypes      String[]       @map("event_types")
   timeoutMs       Int            @default(10000) @map("timeout_ms")
   rateLimitPerMin Int?           @map("rate_limit_per_min")
+  // Circuit breaker bookkeeping
+  pausedUntil     DateTime?      @map("paused_until")
+  failureWindowStart DateTime?   @map("failure_window_start")
+  consecutiveFailures Int        @default(0) @map("consecutive_failures")
   createdAt       DateTime       @default(now()) @map("created_at")
   updatedAt       DateTime       @updatedAt @map("updated_at")
-
+  
   project Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
   secrets EndpointSecret[]
   deliveries Delivery[]
