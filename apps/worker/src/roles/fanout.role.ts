@@ -16,7 +16,7 @@ export function startFanoutRole(ctx: RoleContext): Promise<RoleHandle> {
   const service = new FanoutService({
     db,
     logger,
-    enqueue: (deliveryId) => enqueueDelivery(queue, deliveryId).then(() => undefined),
+    enqueue: (deliveryId, trace) => enqueueDelivery(queue, deliveryId, trace).then(() => undefined),
     batchSize: 50,
     maxAttempts: 5,
   });

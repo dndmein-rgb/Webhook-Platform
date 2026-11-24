@@ -7,6 +7,7 @@ export interface ClaimedOutboxRow {
   key: string;
   payload: unknown;
   attempts: number;
+  traceContext: unknown;
 }
 
 export type ClaimWork = (tx: TxClient, rows: readonly ClaimedOutboxRow[]) => Promise<void>;
@@ -20,7 +21,7 @@ export async function claimOutboxBatch(
   return db.$transaction(
     async (tx) => {
       const rows = await tx.$queryRaw<ClaimedOutboxRow[]>`
-        SELECT id, event_id AS "eventId", topic, key, payload, attempts
+        SELECT id, event_id AS "eventId", topic, key, payload, attempts, trace_context AS "traceContext"
         FROM outbox_messages
         WHERE status = 'pending' AND attempts < ${maxAttempts}
         ORDER BY created_at

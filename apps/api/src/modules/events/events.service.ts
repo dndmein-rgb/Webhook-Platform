@@ -4,6 +4,7 @@ import type { PostgresOutboxBus } from "@whk/event-bus";
 import { AppError } from "../../lib/errors.js";
 import type { AuditService } from "../audit/audit.service.js";
 import type { EventsRepository } from "./events.repository.js";
+import { captureTraceContext } from "@whk/observability";
 
 export const MAX_PAYLOAD_BYTES = 256 * 1024;
 
@@ -44,6 +45,7 @@ export class EventsService {
           topic: "events",
           key: projectId,
           payload: { projectId, type: input.type },
+          traceContext: captureTraceContext(),
         }),
     );
 

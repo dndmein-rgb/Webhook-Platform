@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import { createLogger } from "@whk/observability";
+import { createLogger, createMetrics } from "@whk/observability";
 import { loadEnv } from "./config/env";
 import { ROLE_STARTERS } from "./roles";
 import { parseRoles } from "./roles/parse-roles";
@@ -25,9 +25,11 @@ async function main(): Promise<void> {
     logger.fatal({ err: reason }, "unhandled rejection");
     process.exit(1);
   });
-
+  const metrics = createMetrics();
   const handles = await Promise.all(
-    roles.map((name) => ROLE_STARTERS[name]({ logger: logger.child({ role: name }), env })),
+    roles.map((name) =>
+      ROLE_STARTERS[name]({ logger: logger.child({ role: name }), env, metrics }),
+    ),
   );
 
   let stopping = false;

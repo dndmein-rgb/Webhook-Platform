@@ -1,6 +1,6 @@
 import { Redis } from "ioredis";
 import { createPrismaClient } from "@whk/db";
-import { createLogger } from "@whk/observability";
+import { createLogger, createMetrics } from "@whk/observability";
 import { createApp } from "./app.js";
 import { loadEnv } from "./config/env.js";
 import { ApiKeysRepository } from "./modules/api-keys/api-keys.repository.js";
@@ -22,6 +22,8 @@ import { PostgresOutboxBus } from "@whk/event-bus";
 import { EventsService } from "./modules/events/events.service.js";
 import { EventsRepository } from "./modules/events/events.repository.js";
 import { ReplayService } from "./modules/replay/replay.service.js";
+import { DeliveriesService } from "./modules/deliveries/deliveries.service.js";
+import { DeliveriesRepository } from "./modules/deliveries/deliveries.repository.js";
 
 async function main(): Promise<void> {
   // Fail fast: an invalid env stops startup before any connection is opened.
@@ -83,6 +85,9 @@ async function main(): Promise<void> {
   const events = new EventsService(new EventsRepository(prisma), new PostgresOutboxBus(), audit);
   const replay = new ReplayService(prisma, audit);
 
+  const deliveries = new DeliveriesService(new DeliveriesRepository(prisma));
+  const metrics = createMetrics();
+
   const app = createApp({
     env,
     logger,
@@ -95,6 +100,8 @@ async function main(): Promise<void> {
     endpoints,
     events,
     replay,
+    deliveries,
+    metrics,
   });
   const server = app.listen(env.PORT, () => {
     logger.info({ port: env.PORT, env: env.NODE_ENV }, "api listening");

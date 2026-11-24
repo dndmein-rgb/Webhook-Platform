@@ -5,7 +5,7 @@ import helmet from "helmet";
 
 import type { Redis } from "ioredis";
 import type { DbClient } from "@whk/db";
-import type { Logger } from "@whk/observability";
+import type { Logger, Metrics } from "@whk/observability";
 import type { Env } from "./config/env.js";
 
 import { AppError } from "./lib/errors.js";
@@ -47,6 +47,8 @@ import type { EventsService } from "./modules/events/events.service.js";
 import { authenticateApiKey } from "./middleware/authenticate-api-key.js";
 import { createReplayRouter } from "./modules/replay/replay.routes.js";
 import type { ReplayService } from "./modules/replay/replay.service.js";
+import type { DeliveriesService } from "./modules/deliveries/deliveries.service.js";
+import { createDeliveriesRouter } from "./modules/deliveries/deliveries.routes.js";
 
 export interface AppDeps {
   env: Env;
@@ -60,6 +62,8 @@ export interface AppDeps {
   endpoints: EndpointsService;
   events: EventsService;
   replay: ReplayService;
+  deliveries: DeliveriesService;
+  metrics: Metrics;
 }
 
 export function createApp(d: AppDeps): Express {
@@ -178,6 +182,16 @@ export function createApp(d: AppDeps): Express {
   );
 
   app.use("/v1/projects/:projectId", createReplayRouter(d.replay, [authenticate, requireOwner]));
+
+  app.use(
+    "/v1/projects/:projectId",
+    createDeliveriesRouter(d.deliveries, [authenticate, requireOwner]),
+  );
+
+  app.get("/metrics", async (_req, res) => {
+    res.setHeader("content-type", d.metrics.registry.contentType);
+    res.end(await d.metrics.registry.metrics());
+  });
 
   // ── 404 + Error handler ───────────────────────────────────
 

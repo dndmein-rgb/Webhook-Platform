@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 
 export interface RequestContext {
   requestId: string;
-  traceId?: string; // populated in Phase 7 (OpenTelemetry)
+  traceId?: string;
 }
 
 const storage = new AsyncLocalStorage<RequestContext>();

@@ -1,9 +1,10 @@
-import type { Logger } from "@whk/observability";
+import type { Logger, Metrics } from "@whk/observability";
 import type { WorkerEnv } from "../config/env";
 
 export interface RoleContext {
   logger: Logger;
   env: WorkerEnv;
+  metrics: Metrics;
 }
 
 export interface RoleHandle {

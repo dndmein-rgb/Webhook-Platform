@@ -9,6 +9,7 @@ import { loadKeyRing } from "../delivery/secret-crypto";
 import { createBreaker } from "../health/circuit-breaker";
 import { createTokenBucket } from "../health/rate-limiter";
 import type { RoleContext, RoleHandle } from "./types";
+import { createMetrics } from "@whk/observability";
 
 export function startDeliveryRole(ctx: RoleContext): Promise<RoleHandle> {
   const { env, logger } = ctx;
@@ -31,6 +32,7 @@ export function startDeliveryRole(ctx: RoleContext): Promise<RoleHandle> {
   });
   const bucket = createTokenBucket(redis);
 
+  const metrics = createMetrics();
   const processor = createProcessor({
     db,
     logger,
@@ -54,6 +56,7 @@ export function startDeliveryRole(ctx: RoleContext): Promise<RoleHandle> {
         { jobId: `${deliveryId}:${tag}:${String(attemptNo)}`, delay: delayMs },
       );
     },
+    metrics,
   });
 
   const worker = createDeliveryWorker(redisFactory, processor, {

@@ -25,8 +25,9 @@ export function createDeliveryQueue(connection: ConnectionFactory): Queue<Delive
 export function enqueueDelivery(
   queue: Queue<DeliveryJobData>,
   deliveryId: string,
+  trace?: Record<string, string>,
 ): Promise<unknown> {
-  const data = deliveryJobSchema.parse({ deliveryId });
+  const data = deliveryJobSchema.parse({ deliveryId, trace });
   // jobId = deliveryId makes enqueue idempotent: duplicate adds are no-ops.
   return queue.add("deliver", data, { jobId: deliveryId });
 }

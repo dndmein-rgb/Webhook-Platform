@@ -1,0 +1,24 @@
+groups:
+  - name: whk
+    rules:
+      - alert: OldestPendingDeliveryTooOld
+        expr: whk_oldest_pending_age_seconds > 300
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: "Deliveries backing up: oldest pending {{ $value }}s"
+          runbook: "docs/runbook.md#backlog"
+
+      - alert: DlqGrowing
+        expr: increase(whk_dlq_size[30m]) > 50
+        for: 10m
+        labels: { severity: warn }
+        annotations:
+          summary: "Dead-letter queue grew by more than 50 in 30m"
+
+      - alert: OutboxLagHigh
+        expr: whk_outbox_lag_seconds > 60
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: "Outbox not draining; fan-out may be down"

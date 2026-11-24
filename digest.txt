@@ -90,7 +90,9 @@ Directory structure:
     │   │   │       └── express.d.ts
     │   │   └── test/
     │   │       ├── integration/
+    │   │       │   ├── endpoint-breaker-interaction.test.ts
     │   │       │   ├── endpoints.test.ts
+    │   │       │   ├── replay.test.ts
     │   │       │   └── .gitkeep
     │   │       └── unit/
     │   │           ├── app.test.ts
@@ -115,6 +117,8 @@ Directory structure:
     │       ├── vitest.config.ts
     │       ├── src/
     │       │   ├── main.ts
+    │       │   ├── audit/
+    │       │   │   └── audit-writer.ts
     │       │   ├── config/
     │       │   │   └── env.ts
     │       │   ├── delivery/
@@ -142,8 +146,11 @@ Directory structure:
     │       │       └── types.ts
     │       └── test/
     │           └── unit/
+    │               ├── circuit-breaker.test.ts
     │               ├── parse-roles.test.ts
+    │               ├── processor-gating.test.ts
     │               ├── processor.test.ts
+    │               ├── rate-limiter.test.ts
     │               └── reaper.test.ts
     ├── infra/
     │   ├── alerts/
@@ -188,7 +195,8 @@ Directory structure:
     │   │           ├── endpoint-url.test.ts
     │   │           ├── event-type-match.test.ts
     │   │           ├── payload-hash.test.ts
-    │   │           └── ssrf-rules.test.ts
+    │   │           ├── ssrf-rules.test.ts
+    │   │           └── state-machine.test.ts
     │   ├── eslint-config/
     │   │   ├── index.d.ts
     │   │   ├── index.js
@@ -7537,6 +7545,8 @@ import { createEventsController } from "./modules/events/events.controller.js";
 import { createEventsRouter } from "./modules/events/events.routes.js";
 import type { EventsService } from "./modules/events/events.service.js";
 import { authenticateApiKey } from "./middleware/authenticate-api-key.js";
+import { createReplayRouter } from "./modules/replay/replay.routes.js";
+import type { ReplayService } from "./modules/replay/replay.service.js";
 
 export interface AppDeps {
   env: Env;
@@ -7549,6 +7559,7 @@ export interface AppDeps {
   apiKeys: ApiKeysService;
   endpoints: EndpointsService;
   events: EventsService;
+  replay: ReplayService;
 }
 
 export function createApp(d: AppDeps): Express {
@@ -7666,6 +7677,8 @@ export function createApp(d: AppDeps): Express {
     }),
   );
 
+  app.use("/v1/projects/:projectId", createReplayRouter(d.replay, [authenticate, requireOwner]));
+
   // â”€â”€ 404 + Error handler â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
   app.use((_req, _res, next) => {
@@ -7706,6 +7719,7 @@ import { EndpointsService } from "./modules/endpoints/endpoints.service.js";
 import { PostgresOutboxBus } from "@whk/event-bus";
 import { EventsService } from "./modules/events/events.service.js";
 import { EventsRepository } from "./modules/events/events.repository.js";
+import { ReplayService } from "./modules/replay/replay.service.js";
 
 async function main(): Promise<void> {
   // Fail fast: an invalid env stops startup before any connection is opened.
@@ -7765,6 +7779,7 @@ async function main(): Promise<void> {
   const apiKeys = new ApiKeysService(new ApiKeysRepository(prisma), audit, redis, logger);
 
   const events = new EventsService(new EventsRepository(prisma), new PostgresOutboxBus(), audit);
+  const replay = new ReplayService(prisma, audit);
 
   const app = createApp({
     env,
@@ -7777,6 +7792,7 @@ async function main(): Promise<void> {
     apiKeys,
     endpoints,
     events,
+    replay,
   });
   const server = app.listen(env.PORT, () => {
     logger.info({ port: env.PORT, env: env.NODE_ENV }, "api listening");
@@ -9779,16 +9795,15 @@ export class EndpointsService {
   }
 
   pause(projectId: string, id: string, actorId: string, meta: RequestMeta): Promise<Endpoint> {
-    return this.transition(projectId, id, "paused", ["active"], "pause", actorId, meta);
+    return this.transition(projectId, id, "user_paused", ["active"], "pause", actorId, meta);
   }
 
   resume(projectId: string, id: string, actorId: string, meta: RequestMeta): Promise<Endpoint> {
-    // Resuming a disabled endpoint is a user action: they fixed their server.
     return this.transition(
       projectId,
       id,
       "active",
-      ["paused", "disabled"],
+      ["user_paused", "disabled"],
       "resume",
       actorId,
       meta,
@@ -9807,6 +9822,11 @@ export class EndpointsService {
     const current = await this.get(projectId, id);
     if (current.status === to) return current; // idempotent
 
+    if (action === "resume" && (current.status === "paused" || current.status === "half_open")) {
+      throw new ConflictError(
+        "Endpoint is recovering automatically from failures; resume is not available yet",
+      );
+    }
     if (!allowedFrom.includes(current.status)) {
       throw new ConflictError(`Cannot ${action} an endpoint that is ${current.status}`);
     }
@@ -10461,7 +10481,7 @@ FILE: apps/api/src/modules/replay/replay.routes.ts
 ================================================
 import { Router, type RequestHandler } from "express";
 import { z } from "zod";
-import { parse, requireProject, requireUserId, clientIp, userAgentOf } from "../../lib/request.js";
+import { clientIp, parse, requireProject, requireUserId, userAgentOf } from "../../lib/request.js";
 import type { ReplayService } from "./replay.service.js";
 
 const deliveryParams = z.object({ deliveryId: z.string().min(1).max(64) });
@@ -10469,40 +10489,57 @@ const eventParams = z.object({ eventId: z.string().min(1).max(64) });
 
 export function createReplayRouter(service: ReplayService, guards: RequestHandler[]): Router {
   const router = Router({ mergeParams: true });
-  router.use(...guards);
+  router.use(...guards, (_req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    next();
+  });
 
   router.post("/deliveries/:deliveryId/replay", async (req, res) => {
     const { deliveryId } = parse(deliveryParams, req.params);
-    const r = await service.replayDelivery(requireProject(req).id, deliveryId, requireUserId(req), {
-      ip: clientIp(req),
-      userAgent: userAgentOf(req),
-    });
-    res.status(202).json(r);
+    const result = await service.replayDelivery(
+      requireProject(req).id,
+      deliveryId,
+      requireUserId(req),
+      { ip: clientIp(req), userAgent: userAgentOf(req) },
+    );
+    res.status(202).json(result);
   });
 
   router.post("/events/:eventId/replay", async (req, res) => {
     const { eventId } = parse(eventParams, req.params);
-    const r = await service.replayEvent(requireProject(req).id, eventId, requireUserId(req), {
+    const result = await service.replayEvent(requireProject(req).id, eventId, requireUserId(req), {
       ip: clientIp(req),
       userAgent: userAgentOf(req),
     });
-    res.status(202).json(r);
+    res.status(202).json(result);
   });
 
   return router;
 }
 
 
+
 ================================================
 FILE: apps/api/src/modules/replay/replay.service.ts
 ================================================
 import { randomUUID } from "node:crypto";
-import { deliveryDedupeKey, type DbClient } from "@whk/db";
+import type { DbClient } from "@whk/db";
 import { AppError, NotFoundError } from "../../lib/errors.js";
 import type { AuditService } from "../audit/audit.service.js";
 import type { RequestMeta } from "../auth/auth.service.js";
 
 export const MAX_EVENT_REPLAY_FANOUT = 500;
+
+interface OriginalRow {
+  id: string;
+  eventId: string;
+  endpointId: string;
+}
+
+export interface ReplayResult {
+  replayId: string;
+  deliveryIds: string[];
+}
 
 export class ReplayService {
   constructor(
@@ -10510,8 +10547,13 @@ export class ReplayService {
     private readonly audit: AuditService,
   ) {}
 
-  /** Replay one delivery. Always creates a new row; never mutates the original. */
-  async replayDelivery(projectId: string, deliveryId: string, actorId: string, meta: RequestMeta) {
+  /** Replay one delivery. Creates a new row; the original is never mutated. */
+  async replayDelivery(
+    projectId: string,
+    deliveryId: string,
+    actorId: string,
+    meta: RequestMeta,
+  ): Promise<ReplayResult> {
     const original = await this.db.delivery.findFirst({
       where: { id: deliveryId, endpoint: { projectId } },
       select: { id: true, eventId: true, endpointId: true },
@@ -10521,39 +10563,53 @@ export class ReplayService {
     return this.createReplay([original], projectId, actorId, meta);
   }
 
-  /** Replay every delivery for an event. Capped; paced by the worker. */
-  async replayEvent(projectId: string, eventId: string, actorId: string, meta: RequestMeta) {
+  /** Replay every delivery for an event. Capped so one call cannot flood a receiver. */
+  async replayEvent(
+    projectId: string,
+    eventId: string,
+    actorId: string,
+    meta: RequestMeta,
+  ): Promise<ReplayResult> {
     const rows = await this.db.delivery.findMany({
-      where: { eventId, event: { projectId } },
+      where: { eventId, endpoint: { projectId } },
       select: { id: true, eventId: true, endpointId: true },
       take: MAX_EVENT_REPLAY_FANOUT + 1,
     });
     if (rows.length === 0) throw new NotFoundError("Event not found or has no deliveries");
     if (rows.length > MAX_EVENT_REPLAY_FANOUT) {
-      throw new AppError(422, "replay_too_large", `Event has more than ${String(MAX_EVENT_REPLAY_FANOUT)} deliveries`);
+      throw new AppError(
+        422,
+        "replay_too_large",
+        `Event has more than ${String(MAX_EVENT_REPLAY_FANOUT)} deliveries`,
+      );
     }
     return this.createReplay(rows, projectId, actorId, meta);
   }
 
   private async createReplay(
-    originals: { id: string; eventId: string; endpointId: string }[],
+    originals: OriginalRow[],
     projectId: string,
     actorId: string,
     meta: RequestMeta,
-  ) {
+  ): Promise<ReplayResult> {
     const replayId = randomUUID();
-    const created = await this.db.delivery.createManyAndReturn({
-      data: originals.map((o) => ({
-        eventId: o.eventId,
-        endpointId: o.endpointId,
-        replayOfId: o.id,
-        dedupeKey: `${deliveryDedupeKey(o.eventId, o.endpointId)}:replay:${replayId}`,
-        status: "pending" as const,
-        attemptCount: 0,
-        nextAttemptAt: new Date(),
-      })),
-      select: { id: true },
-    });
+
+    const created = await this.db.$transaction(
+      originals.map((o) =>
+        this.db.delivery.create({
+          data: {
+            eventId: o.eventId,
+            endpointId: o.endpointId,
+            replayOfId: o.id,
+            dedupeKey: `${o.eventId}:${o.endpointId}:replay:${replayId}`,
+            status: "pending",
+            attemptCount: 0,
+            nextAttemptAt: new Date(),
+          },
+          select: { id: true },
+        }),
+      ),
+    );
 
     await this.audit.record({
       actorType: "user",
@@ -10568,6 +10624,7 @@ export class ReplayService {
     return { replayId, deliveryIds: created.map((c) => c.id) };
   }
 }
+
 
 
 ================================================
@@ -10597,6 +10654,91 @@ declare global {
 }
 
 export {};
+
+
+
+================================================
+FILE: apps/api/test/integration/endpoint-breaker-interaction.test.ts
+================================================
+import { randomBytes } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createPrismaClient, type DbClient } from "@whk/db";
+import { AuditRepository } from "../../src/modules/audit/audit.repository";
+import { AuditService } from "../../src/modules/audit/audit.service";
+import { parseKeyRing } from "../../src/lib/secret-crypto";
+import { EndpointsRepository } from "../../src/modules/endpoints/endpoints.repository";
+import { EndpointsService } from "../../src/modules/endpoints/endpoints.service";
+
+const url = process.env.DATABASE_URL;
+if (!url) throw new Error("DATABASE_URL is required");
+
+const db: DbClient = createPrismaClient(url);
+const meta = { ip: "127.0.0.1" };
+const service = new EndpointsService({
+  repo: new EndpointsRepository(db),
+  audit: new AuditService(new AuditRepository(db)),
+  keyRing: parseKeyRing(`1:${randomBytes(32).toString("base64")}`, 1),
+  resolve: () => Promise.resolve(["93.184.216.34"]),
+  options: { allowHttp: false, allowPrivateNetworks: false, graceHours: 24 },
+});
+
+const email = "bk@test.local";
+let user: string;
+let project: string;
+
+beforeAll(async () => {
+  await db.user.deleteMany({ where: { email } });
+  user = (await db.user.create({ data: { email, passwordHash: "x" } })).id;
+  project = (await db.project.create({ data: { name: "P", ownerId: user } })).id;
+});
+
+afterAll(async () => {
+  await db.user.deleteMany({ where: { email } });
+  await db.$disconnect();
+});
+
+describe("user pause vs breaker", () => {
+  it("user pause sets user_paused, not paused", async () => {
+    const { endpoint } = await service.create(
+      project,
+      user,
+      { url: "https://hooks.example.com/p1", eventTypes: ["*"], timeoutMs: 10_000 },
+      meta,
+    );
+    const paused = await service.pause(project, endpoint.id, user, meta);
+    expect(paused.status).toBe("user_paused");
+  });
+
+  it("user cannot resume an endpoint the breaker is recovering", async () => {
+    const { endpoint } = await service.create(
+      project,
+      user,
+      { url: "https://hooks.example.com/p2", eventTypes: ["*"], timeoutMs: 10_000 },
+      meta,
+    );
+    await db.endpoint.update({ where: { id: endpoint.id }, data: { status: "paused" } });
+    await expect(service.resume(project, endpoint.id, user, meta)).rejects.toMatchObject({
+      status: 409,
+    });
+  });
+
+  it("resume from disabled clears breaker counters", async () => {
+    const { endpoint } = await service.create(
+      project,
+      user,
+      { url: "https://hooks.example.com/p3", eventTypes: ["*"], timeoutMs: 10_000 },
+      meta,
+    );
+    await db.endpoint.update({
+      where: { id: endpoint.id },
+      data: { status: "disabled", consecutiveFailures: 9, probeFailures: 3 },
+    });
+    const resumed = await service.resume(project, endpoint.id, user, meta);
+    expect(resumed.status).toBe("active");
+    expect(resumed.consecutiveFailures).toBe(0);
+    expect(resumed.probeFailures).toBe(0);
+  });
+});
 
 
 
@@ -10701,6 +10843,94 @@ describe("secret rotation", () => {
     const rows = await db.endpointSecret.findMany({ where: { endpointId: endpoint.id } });
     expect(rows.filter((r) => r.expiresAt === null)).toHaveLength(1);
     expect(rows.length).toBe(1 + results.filter((r) => r.status === "fulfilled").length);
+  });
+});
+
+
+
+================================================
+FILE: apps/api/test/integration/replay.test.ts
+================================================
+import { randomBytes } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createPrismaClient, type DbClient } from "@whk/db";
+import { AuditRepository } from "../../src/modules/audit/audit.repository";
+import { AuditService } from "../../src/modules/audit/audit.service";
+import { ReplayService } from "../../src/modules/replay/replay.service";
+
+const url = process.env.DATABASE_URL;
+if (!url) throw new Error("DATABASE_URL is required");
+
+const db: DbClient = createPrismaClient(url);
+const audit = new AuditService(new AuditRepository(db));
+const replay = new ReplayService(db, audit);
+const meta = { ip: "127.0.0.1" };
+const emails = ["rp-a@test.local", "rp-b@test.local"];
+
+let userA: string;
+let userB: string;
+let projectA: string;
+let deliveryA: string;
+let eventA: string;
+
+beforeAll(async () => {
+  await db.user.deleteMany({ where: { email: { in: emails } } });
+  userA = (await db.user.create({ data: { email: emails[0]!, passwordHash: "x" } })).id;
+  userB = (await db.user.create({ data: { email: emails[1]!, passwordHash: "x" } })).id;
+  projectA = (await db.project.create({ data: { name: "A", ownerId: userA } })).id;
+  const endpoint = await db.endpoint.create({
+    data: { projectId: projectA, url: "https://hooks.example.com/r", eventTypes: ["*"] },
+  });
+  const event = await db.event.create({
+    data: {
+      projectId: projectA,
+      type: "order.created",
+      payload: { a: 1 },
+      payloadHash: "h",
+      idempotencyKey: randomBytes(8).toString("hex"),
+    },
+  });
+  eventA = event.id;
+  const d = await db.delivery.create({
+    data: {
+      eventId: event.id,
+      endpointId: endpoint.id,
+      dedupeKey: `${event.id}:${endpoint.id}`,
+    },
+  });
+  deliveryA = d.id;
+});
+
+afterAll(async () => {
+  await db.user.deleteMany({ where: { email: { in: emails } } });
+  await db.$disconnect();
+});
+
+describe("replay", () => {
+  it("creates a new delivery linked to the original and leaves the original untouched", async () => {
+    const before = await db.delivery.findUniqueOrThrow({ where: { id: deliveryA } });
+    const r = await replay.replayDelivery(projectA, deliveryA, userA, meta);
+    const created = await db.delivery.findUniqueOrThrow({ where: { id: r.deliveryIds[0]! } });
+    const after = await db.delivery.findUniqueOrThrow({ where: { id: deliveryA } });
+
+    expect(created.replayOfId).toBe(deliveryA);
+    expect(created.dedupeKey).toContain(`:replay:${r.replayId}`);
+    expect(after.status).toBe(before.status);
+    expect(after.attemptCount).toBe(before.attemptCount);
+  });
+
+  it("returns 404 when another tenant replays the delivery", async () => {
+    await expect(
+      replay.replayDelivery("other-project", deliveryA, userB, meta),
+    ).rejects.toMatchObject({
+      status: 404,
+    });
+  });
+
+  it("returns 404 for an event with no deliveries in this project", async () => {
+    await expect(replay.replayEvent("other-project", eventA, userB, meta)).rejects.toMatchObject({
+      status: 404,
+    });
   });
 });
 
@@ -11509,6 +11739,46 @@ main().catch(fatal);
 
 
 ================================================
+FILE: apps/worker/src/audit/audit-writer.ts
+================================================
+import type { DbClient, Prisma } from "@whk/db";
+
+export interface SystemAuditEntry {
+  action: string;
+  resource?: string;
+  resourceId?: string;
+  projectId?: string;
+  meta?: Prisma.InputJsonObject;
+}
+
+export interface AuditWriter {
+  record(entry: SystemAuditEntry): Promise<void>;
+}
+
+/** Writes system-actor rows into audit_logs. Used by breaker transitions and tick. */
+export function createAuditWriter(db: DbClient): AuditWriter {
+  return {
+    async record(entry) {
+      await db.auditLog.create({
+        data: {
+          actorType: "system",
+          actorId: null,
+          projectId: entry.projectId ?? null,
+          action: entry.action,
+          resource: entry.resource ?? null,
+          resourceId: entry.resourceId ?? null,
+          ...(entry.meta !== undefined && {
+            meta: entry.meta,
+          }),
+        },
+      });
+    },
+  };
+}
+
+
+
+================================================
 FILE: apps/worker/src/config/env.ts
 ================================================
 import { z } from "zod";
@@ -11616,7 +11886,6 @@ export function createConcurrencyCap(
 ================================================
 FILE: apps/worker/src/delivery/processor.ts
 ================================================
-
 import type { DbClient } from "@whk/db";
 import {
   classify,
@@ -11633,35 +11902,34 @@ import type { Dispatcher } from "undici";
 import { send } from "./sender";
 import { decryptSecret, type KeyRing } from "./secret-crypto";
 
-type ReleaseLock = () => Promise<void>;
+type Release = () => Promise<void>;
+
+/** Delay used when a gate is closed for an unknown duration (user pause). */
+const USER_PAUSE_RECHECK_MS = 60_000;
+const MIN_DEFER_MS = 250;
 
 export interface ProcessorDeps {
   db: DbClient;
   logger: Logger;
   dispatcher: Dispatcher;
   keyRing: KeyRing;
-
   leaseMs: number;
   now: () => Date;
 
-  concurrency: {
-    acquire: (endpointId: string) => Promise<ReleaseLock>;
-  };
+  concurrency: { acquire: (endpointId: string) => Promise<Release> };
 
   breaker: {
-    acquireProbe: (endpointId: string) => Promise<ReleaseLock | null>;
-
-    recordOutcome: (
+    acquireProbe: (endpointId: string) => Promise<Release | null>;
+    record: (
       endpointId: string,
-      outcome: "success" | "failure",
-      nowMs: number,
+      event: { type: "success" } | { type: "failure"; nowMs: number },
     ) => Promise<void>;
   };
 
   rateLimiter: {
     take: (
       endpointId: string,
-      limit: number,
+      limitPerMin: number,
       nowMs: number,
     ) => Promise<{
       allowed: boolean;
@@ -11670,14 +11938,12 @@ export interface ProcessorDeps {
   };
 
   rescheduleDelayMs: number;
-
   enqueueDelayed: (
     deliveryId: string,
     attemptNo: number,
     delayMs: number,
     tag?: string,
   ) => Promise<void>;
-
   random?: () => number;
 }
 
@@ -11688,153 +11954,78 @@ interface ClaimedDelivery {
   attemptCount: number;
 }
 
-interface DeliveryEndpoint {
+interface LoadedEndpoint {
   id: string;
   url: string;
   timeoutMs: number;
-  status: "active" | "paused" | "disabled" | "half_open";
+  status: "active" | "user_paused" | "paused" | "half_open" | "disabled";
   pausedUntil: Date | null;
   rateLimitPerMin: number | null;
-  secrets: {
-    id: string;
-    version: number;
-    ciphertext: string;
-  }[];
+  secrets: { id: string; version: number; ciphertext: string }[];
 }
 
 export function createProcessor(d: ProcessorDeps) {
   const random = d.random ?? Math.random;
 
   return async (job: { data: DeliveryJobData }): Promise<void> => {
-    const deliveryId = job.data.deliveryId;
-
-    // 1. Claim delivery.
-    const claimed = await claim(d, deliveryId);
-
+    const claimed = await claim(d, job.data.deliveryId);
     if (!claimed) {
-      d.logger.debug({ deliveryId }, "claim missed; skipping");
+      d.logger.debug({ deliveryId: job.data.deliveryId }, "claim missed; skipping");
       return;
     }
 
-    // 2. Load endpoint and valid secrets.
-    const endpoint = await d.db.endpoint.findUnique({
-      where: { id: claimed.endpointId },
-      include: {
-        secrets: {
-          where: {
-            OR: [
-              { expiresAt: null },
-              { expiresAt: { gt: d.now() } },
-            ],
-          },
-        },
-      },
-    });
-
+    const endpoint = await loadEndpoint(d, claimed.endpointId);
     if (!endpoint) {
-      await markDead(d, claimed.id, "endpoint_deleted", false);
+      await markDead(d, claimed.id, "endpoint_deleted", claimed.attemptCount);
       return;
     }
 
-    // 3. Check endpoint state.
-
-    // Permanently disabled endpoint.
-    if (endpoint.status === "disabled") {
-      await markDead(d, claimed.id, "endpoint_disabled", false);
+    // Gate 1: endpoint state. Skips never consume retry budget.
+    const stateGate = gateByState(d, endpoint);
+    if (stateGate.kind === "dead") {
+      await markDead(d, claimed.id, stateGate.reason, claimed.attemptCount);
+      return;
+    }
+    if (stateGate.kind === "defer") {
+      await defer(d, claimed, stateGate.delayMs, "state");
       return;
     }
 
-    // Paused endpoint.
-    if (endpoint.status === "paused") {
-      const now = d.now();
-
-      const nextAt =
-        endpoint.pausedUntil && endpoint.pausedUntil > now
-          ? endpoint.pausedUntil
-          : new Date(now.getTime() + d.rescheduleDelayMs);
-
-      const delayMs = Math.max(nextAt.getTime() - now.getTime(), 250);
-
-      await deferDelivery(
-        d,
-        claimed,
-        new Date(now.getTime() + delayMs),
-        delayMs,
-        "breaker",
-      );
-
-      return;
-    }
-
-    // Half-open endpoints are allowed to execute only one probe.
-    // Active endpoints proceed normally.
-
-    // 4. Apply rate limiting before acquiring concurrency.
+    // Gate 2: rate limit. Denied requests are rescheduled, not failed.
     if (endpoint.rateLimitPerMin !== null) {
       const decision = await d.rateLimiter.take(
         endpoint.id,
         endpoint.rateLimitPerMin,
         d.now().getTime(),
       );
-
       if (!decision.allowed) {
-        const delayMs = Math.max(decision.retryAfterMs, 250);
-
-        await deferDelivery(
-          d,
-          claimed,
-          new Date(d.now().getTime() + delayMs),
-          delayMs,
-          "rl",
-        );
-
+        await defer(d, claimed, Math.max(decision.retryAfterMs, MIN_DEFER_MS), "rl");
         return;
       }
     }
 
-    // 5. Acquire endpoint concurrency slot.
+    // Gate 3: per-endpoint concurrency slot.
     const release = await d.concurrency.acquire(endpoint.id).catch(() => null);
-
     if (!release) {
-      await deferDelivery(
-        d,
-        claimed,
-        new Date(d.now().getTime() + d.rescheduleDelayMs),
-        d.rescheduleDelayMs,
-        "resched",
-      );
-
+      await defer(d, claimed, d.rescheduleDelayMs, "resched");
       return;
     }
 
-    let releaseProbe: ReleaseLock | null = null;
-
+    let releaseProbe: Release | null = null;
     try {
-      // 6. Acquire distributed half-open probe lock.
+      // Gate 4: only one half-open probe in flight across all workers.
       if (endpoint.status === "half_open") {
         releaseProbe = await d.breaker.acquireProbe(endpoint.id);
-
         if (!releaseProbe) {
-          await deferDelivery(
-            d,
-            claimed,
-            new Date(d.now().getTime() + 15_000),
-            15_000,
-            "probe",
-          );
-
+          await defer(d, claimed, 15_000, "probe");
           return;
         }
       }
 
-      // 7. Execute HTTP delivery.
       await attempt(d, claimed, endpoint, random);
     } finally {
-      // Always release the probe lock before the concurrency slot.
       try {
-        if (releaseProbe) {
-          await releaseProbe();
-        }
+        if (releaseProbe) await releaseProbe();
       } finally {
         await release();
       }
@@ -11842,38 +12033,55 @@ export function createProcessor(d: ProcessorDeps) {
   };
 }
 
-// --------------------------------------------------
-// Claim
-// --------------------------------------------------
+type StateGate =
+  { kind: "open" } | { kind: "defer"; delayMs: number } | { kind: "dead"; reason: string };
 
-async function claim(
-  d: ProcessorDeps,
-  deliveryId: string,
-): Promise<ClaimedDelivery | null> {
+function gateByState(d: ProcessorDeps, e: LoadedEndpoint): StateGate {
+  switch (e.status) {
+    case "active":
+    case "half_open":
+      return { kind: "open" };
+    case "disabled":
+      return { kind: "dead", reason: "endpoint_disabled" };
+    case "user_paused":
+      // Held until the owner resumes. Recheck periodically; budget untouched.
+      return { kind: "defer", delayMs: USER_PAUSE_RECHECK_MS };
+    case "paused": {
+      const now = d.now().getTime();
+      const until = e.pausedUntil?.getTime() ?? now + d.rescheduleDelayMs;
+      return { kind: "defer", delayMs: Math.max(until - now, MIN_DEFER_MS) };
+    }
+    default: {
+      const exhaustive: never = e.status;
+      return exhaustive;
+    }
+  }
+}
+
+async function loadEndpoint(d: ProcessorDeps, id: string): Promise<LoadedEndpoint | null> {
+  const row = await d.db.endpoint.findUnique({
+    where: { id },
+    include: {
+      secrets: {
+        where: { OR: [{ expiresAt: null }, { expiresAt: { gt: d.now() } }] },
+      },
+    },
+  });
+  return row;
+}
+
+async function claim(d: ProcessorDeps, deliveryId: string): Promise<ClaimedDelivery | null> {
   const lockedUntil = new Date(d.now().getTime() + d.leaseMs);
-
   const rows = await d.db.$queryRaw<
-    {
-      id: string;
-      event_id: string;
-      endpoint_id: string;
-      attempt_count: number;
-    }[]
+    { id: string; event_id: string; endpoint_id: string; attempt_count: number }[]
   >`
     UPDATE deliveries
-    SET status = 'in_flight',
-        locked_until = ${lockedUntil},
-        updated_at = now()
-    WHERE id = ${deliveryId}
-      AND status = 'pending'
-      AND next_attempt_at <= now()
+    SET status = 'in_flight', locked_until = ${lockedUntil}, updated_at = now()
+    WHERE id = ${deliveryId} AND status = 'pending' AND next_attempt_at <= now()
     RETURNING id, event_id, endpoint_id, attempt_count
   `;
-
   const row = rows[0];
-
   if (!row) return null;
-
   return {
     id: row.id,
     eventId: row.event_id,
@@ -11882,19 +12090,13 @@ async function claim(
   };
 }
 
-// --------------------------------------------------
-// HTTP attempt
-// --------------------------------------------------
-
 async function attempt(
   d: ProcessorDeps,
   claimed: ClaimedDelivery,
-  endpoint: DeliveryEndpoint,
+  endpoint: LoadedEndpoint,
   random: () => number,
 ): Promise<void> {
-  const event = await d.db.event.findUniqueOrThrow({
-    where: { id: claimed.eventId },
-  });
+  const event = await d.db.event.findUniqueOrThrow({ where: { id: claimed.eventId } });
 
   const body = JSON.stringify({
     id: event.id,
@@ -11903,21 +12105,15 @@ async function attempt(
     createdAt: event.createdAt,
   });
 
-  const plaintextSecrets = endpoint.secrets.map((secret) =>
-    decryptSecret(
-      d.keyRing,
-      secret.ciphertext,
-      `endpoint-secret:${endpoint.id}`,
-    ),
+  const secrets = endpoint.secrets.map((s) =>
+    decryptSecret(d.keyRing, s.ciphertext, `endpoint-secret:${endpoint.id}`),
   );
-
-  const nowSec = Math.floor(d.now().getTime() / 1000);
 
   const headers = signPayload({
     messageId: claimed.id,
-    timestampSeconds: nowSec,
+    timestampSeconds: Math.floor(d.now().getTime() / 1000),
     body,
-    secrets: plaintextSecrets,
+    secrets,
   });
 
   const result = await send({
@@ -11931,61 +12127,29 @@ async function attempt(
 
   const attemptNo = claimed.attemptCount + 1;
 
-  // Record the HTTP attempt.
   await d.db.deliveryAttempt.create({
     data: {
       deliveryId: claimed.id,
       attemptNo,
-      statusCode:
-        result.outcome.kind === "response"
-          ? result.outcome.status
-          : null,
+      statusCode: result.outcome.kind === "response" ? result.outcome.status : null,
       latencyMs: result.latencyMs,
       responseBody: result.responseBody,
-      errorType:
-        result.outcome.kind === "response"
-          ? null
-          : result.outcome.kind,
+      errorType: result.outcome.kind === "response" ? null : result.outcome.kind,
     },
   });
 
-  // Classify the HTTP result once.
   const decision: Classification = classify(result.outcome);
 
-  // 8. Notify circuit breaker.
-  //
-  // Successful delivery = breaker success.
-  // Retryable failure = breaker failure.
-  // Permanent rejection / redirect = neutral for this policy.
+  // Exactly one breaker outcome per real HTTP attempt.
+  // Permanent 4xx, 3xx, and 410 are not treated as endpoint health failures.
   if (decision.action === "succeeded") {
-    await d.breaker.recordOutcome(
-      endpoint.id,
-      "success",
-      d.now().getTime(),
-    );
+    await d.breaker.record(endpoint.id, { type: "success" });
   } else if (decision.action === "retry") {
-    await d.breaker.recordOutcome(
-      endpoint.id,
-      "failure",
-      d.now().getTime(),
-    );
+    await d.breaker.record(endpoint.id, { type: "failure", nowMs: d.now().getTime() });
   }
 
-  // 9. Apply delivery decision.
-  await applyDecision(
-    d,
-    claimed,
-    attemptNo,
-    endpoint.id,
-    decision,
-    random,
-  );
+  await applyDecision(d, claimed, attemptNo, endpoint.id, decision, random);
 }
-
-// --------------------------------------------------
-// Decision handling
-// --------------------------------------------------
-
 
 async function applyDecision(
   d: ProcessorDeps,
@@ -11995,152 +12159,82 @@ async function applyDecision(
   decision: Classification,
   random: () => number,
 ): Promise<void> {
-  // Report the HTTP outcome to the circuit breaker exactly once.
-  const breakerEvent: "success" | "failure" | null =
-    decision.action === "succeeded"
-      ? "success"
-      : decision.action === "retry" || decision.action === "dead"
-        ? "failure"
-        : null;
-
-  if (breakerEvent !== null) {
-    await d.breaker.recordOutcome(
-      endpointId,
-      breakerEvent,
-      d.now().getTime(),
-    );
-  }
-
   switch (decision.action) {
-    case "succeeded": {
+    case "succeeded":
       await d.db.delivery.update({
         where: { id: claimed.id },
-        data: {
-          status: "succeeded",
-          attemptCount: attemptNo,
-          lockedUntil: null,
-        },
+        data: { status: "succeeded", attemptCount: attemptNo, lockedUntil: null },
       });
-
       return;
-    }
 
     case "retry": {
       if (isExhausted(attemptNo, DEFAULT_BACKOFF)) {
-        await markDead(
-          d,
-          claimed.id,
-          `exhausted:${decision.reason}`,
-          false,
-          attemptNo,
-        );
-
+        await markDead(d, claimed.id, `exhausted:${decision.reason}`, attemptNo);
         return;
       }
-
-      const delaySeconds =
+      const jitterSec = nextDelaySeconds(attemptNo, DEFAULT_BACKOFF, random);
+      const delaySec =
         decision.retryAfterSeconds !== null
-          ? Math.max(
-              decision.retryAfterSeconds,
-              nextDelaySeconds(attemptNo, DEFAULT_BACKOFF, random),
-            )
-          : nextDelaySeconds(attemptNo, DEFAULT_BACKOFF, random);
-
-      const delayMs = delaySeconds * 1000;
-      const nextAt = new Date(d.now().getTime() + delayMs);
-
+          ? Math.max(decision.retryAfterSeconds, jitterSec)
+          : jitterSec;
+      const delayMs = delaySec * 1000;
       await d.db.delivery.update({
         where: { id: claimed.id },
         data: {
           status: "pending",
           attemptCount: attemptNo,
-          nextAttemptAt: nextAt,
+          nextAttemptAt: new Date(d.now().getTime() + delayMs),
           lockedUntil: null,
         },
       });
-
       await d.enqueueDelayed(claimed.id, attemptNo, delayMs);
-
       return;
     }
 
-    case "dead": {
-      await markDead(
-        d,
-        claimed.id,
-        decision.reason,
-        false,
-        attemptNo,
-      );
-
+    case "dead":
+      await markDead(d, claimed.id, decision.reason, attemptNo);
       if (decision.disableEndpoint) {
         await d.db.endpoint.updateMany({
-          where: {
-            id: endpointId,
-            status: "active",
-          },
-          data: {
-            status: "disabled",
-          },
+          where: { id: endpointId, status: { in: ["active", "half_open", "paused"] } },
+          data: { status: "disabled" },
         });
       }
-
       return;
-    }
 
-    case "failure_redirect": {
-      await markDead(
-        d,
-        claimed.id,
-        "redirect_not_followed",
-        false,
-        attemptNo,
-      );
-
+    case "failure_redirect":
+      await markDead(d, claimed.id, "redirect_not_followed", attemptNo);
       return;
-    }
 
-    default:
-      throw new Error("unreachable classification");
+    default: {
+      const exhaustive: never = decision;
+      throw new Error(`unreachable classification: ${JSON.stringify(exhaustive)}`);
+    }
   }
 }
 
-// --------------------------------------------------
-// Delayed rescheduling
-// --------------------------------------------------
-
-async function deferDelivery(
+/** Releases the delivery to pending without consuming retry budget. */
+async function defer(
   d: ProcessorDeps,
   claimed: ClaimedDelivery,
-  nextAt: Date,
   delayMs: number,
   tag: string,
 ): Promise<void> {
-  await releaseToPending(
-    d,
-    claimed.id,
-    nextAt,
-    false,
-  );
-
-  await d.enqueueDelayed(
-    claimed.id,
-    claimed.attemptCount,
-    delayMs,
-    tag,
-  );
+  await d.db.delivery.update({
+    where: { id: claimed.id },
+    data: {
+      status: "pending",
+      nextAttemptAt: new Date(d.now().getTime() + delayMs),
+      lockedUntil: null,
+    },
+  });
+  await d.enqueueDelayed(claimed.id, claimed.attemptCount, delayMs, tag);
 }
-
-// --------------------------------------------------
-// Dead delivery
-// --------------------------------------------------
 
 async function markDead(
   d: ProcessorDeps,
   id: string,
   reason: string,
-  _disableEndpoint: boolean,
-  attemptNo?: number,
+  attemptNo: number,
 ): Promise<void> {
   await d.db.delivery.update({
     where: { id },
@@ -12149,32 +12243,7 @@ async function markDead(
       deadReason: reason,
       deadAt: d.now(),
       lockedUntil: null,
-      ...(attemptNo !== undefined && {
-        attemptCount: attemptNo,
-      }),
-    },
-  });
-}
-
-// --------------------------------------------------
-// Release delivery back to pending
-// --------------------------------------------------
-
-async function releaseToPending(
-  d: ProcessorDeps,
-  id: string,
-  nextAt: Date,
-  consumeBudget: boolean,
-): Promise<void> {
-  await d.db.delivery.update({
-    where: { id },
-    data: {
-      status: "pending",
-      nextAttemptAt: nextAt,
-      lockedUntil: null,
-      ...(consumeBudget
-        ? { attemptCount: { increment: 1 } }
-        : {}),
+      attemptCount: attemptNo,
     },
   });
 }
@@ -12531,34 +12600,74 @@ export async function claimOutboxBatch(
 ================================================
 FILE: apps/worker/src/health/circuit-breaker.ts
 ================================================
-import type { DbClient } from "@whk/db";
-import { step, DEFAULT_BREAKER, type BreakerEvent, type BreakerConfig, type BreakerState } from "@whk/domain";
+import type { DbClient, Prisma, TxClient } from "@whk/db";
+import {
+  DEFAULT_BREAKER,
+  step,
+  type BreakerConfig,
+  type BreakerEvent,
+  type BreakerState,
+} from "@whk/domain";
 import type { Logger } from "@whk/observability";
-import type { AuditWriter } from "./audit-writer";
-import type Redis from "ioredis";
+import type { Redis } from "ioredis";
 
 export interface BreakerDeps {
   db: DbClient;
-  logger: Logger;
-  audit: AuditWriter;
-  cfg?: BreakerConfig;
-  probeTtlSeconds: number;
   redis: Redis;
+  logger: Logger;
+  cfg?: BreakerConfig;
+  /** Upper bound on one probe's lifetime. Must exceed the endpoint timeout. */
+  probeTtlSeconds: number;
 }
+
+interface EndpointBreakerRow {
+  status: BreakerState | "user_paused";
+  consecutive_failures: number;
+  probe_failures: number;
+  paused_until: Date | null;
+}
+
+const PROBE_KEY = (id: string) => `breaker:probe:${id}`;
 
 export function createBreaker(d: BreakerDeps) {
   const cfg = d.cfg ?? DEFAULT_BREAKER;
 
+  async function auditTransition(
+    tx: TxClient,
+    endpointId: string,
+    projectId: string,
+    action: string,
+    meta: Prisma.InputJsonObject,
+  ): Promise<void> {
+    await tx.auditLog.create({
+      data: {
+        actorType: "system",
+        projectId,
+        action,
+        resource: "endpoint",
+        resourceId: endpointId,
+        meta,
+      },
+    });
+  }
+
   return {
-    /** Serialized per endpoint with a row lock so concurrent outcomes don't race. */
+    /**
+     * Applies one outcome to the breaker. Runs under a row lock so concurrent
+     * outcomes for the same endpoint are serialized.
+     */
     async record(endpointId: string, event: BreakerEvent): Promise<void> {
       await d.db.$transaction(async (tx) => {
-        const rows = await tx.$queryRaw<
-          { status: BreakerState; consecutive_failures: number; probe_failures: number; paused_until: Date | null }[]
-        >`SELECT status, consecutive_failures, probe_failures, paused_until
-          FROM endpoints WHERE id = ${endpointId} FOR UPDATE`;
+        const rows = await tx.$queryRaw<(EndpointBreakerRow & { project_id: string })[]>`
+          SELECT status, consecutive_failures, probe_failures, paused_until, project_id
+          FROM endpoints WHERE id = ${endpointId} FOR UPDATE
+        `;
         const row = rows[0];
         if (!row) return;
+
+        // user_paused and disabled-by-410 are owned elsewhere; the breaker never
+        // reads or writes them. Failures on a user-paused endpoint are not counted.
+        if (row.status === "user_paused") return;
 
         const { next, transition } = step(
           {
@@ -12571,35 +12680,84 @@ export function createBreaker(d: BreakerDeps) {
           cfg,
         );
 
-        if (transition.type === "none") return;
+        if (transition.type === "none") {
+          // Still persist counter changes (e.g. consecutive failures below threshold).
+          if (
+            next.consecutiveFailures !== row.consecutive_failures ||
+            next.probeFailures !== row.probe_failures
+          ) {
+            await tx.endpoint.update({
+              where: { id: endpointId },
+              data: {
+                consecutiveFailures: next.consecutiveFailures,
+                probeFailures: next.probeFailures,
+              },
+            });
+          }
+          return;
+        }
 
         await tx.endpoint.update({
           where: { id: endpointId },
           data: {
             status: next.state,
             consecutiveFailures: next.consecutiveFailures,
-            pausedUntil: next.pausedUntilMs ? new Date(next.pausedUntilMs) : null,
+            probeFailures: next.probeFailures,
+            pausedUntil: next.pausedUntilMs !== null ? new Date(next.pausedUntilMs) : null,
           },
         });
 
-        await d.audit.record({
-          actorType: "system",
-          action: `endpoint.breaker.${transition.type}`,
-          resource: "endpoint",
-          resourceId: endpointId,
-          meta: { from: row.status, to: next.state },
-        });
-        d.logger.warn({ endpointId, transition: transition.type, to: next.state }, "breaker transition");
+        await auditTransition(
+          tx,
+          endpointId,
+          row.project_id,
+          `endpoint.breaker.${transition.type}`,
+          {
+            from: row.status,
+            to: next.state,
+          },
+        );
+
+        d.logger.warn(
+          { endpointId, from: row.status, to: next.state, transition: transition.type },
+          "breaker transition",
+        );
       });
     },
 
-    /** Only one half-open probe in flight per endpoint. */
-    async tryAcquireProbe(endpointId: string): Promise<boolean> {
-      const ok = await d.redis.set(`breaker:probe:${endpointId}`, "1", "EX", d.probeTtlSeconds, "NX");
-      return ok === "OK";
+    /**
+     * Moves paused endpoints whose deadline has passed to half_open.
+     * Only rows with status = 'paused' are considered, so user pauses are untouched.
+     */
+    async tick(nowMs: number): Promise<number> {
+      const due = await d.db.endpoint.findMany({
+        where: { status: "paused", pausedUntil: { lte: new Date(nowMs) } },
+        select: { id: true },
+        take: 200,
+      });
+      for (const e of due) {
+        await this.record(e.id, { type: "tick", nowMs });
+      }
+      return due.length;
+    },
+
+    /** Only one half-open probe in flight per endpoint. Returns a release fn, or null if busy. */
+    async acquireProbe(endpointId: string): Promise<(() => Promise<void>) | null> {
+      const key = PROBE_KEY(endpointId);
+      const ok = await d.redis.set(key, "1", "EX", d.probeTtlSeconds, "NX");
+      if (ok !== "OK") return null;
+      let released = false;
+      return async () => {
+        if (released) return;
+        released = true;
+        await d.redis.del(key);
+      };
     },
   };
 }
+
+export type Breaker = ReturnType<typeof createBreaker>;
+
 
 
 ================================================
@@ -12662,6 +12820,7 @@ export function createTokenBucket(redis: Redis): TokenBucket {
     },
   };
 }
+
 
 
 ================================================
@@ -12753,6 +12912,8 @@ import { createProcessor } from "../delivery/processor";
 import { createSsrfAgent } from "../delivery/ssrf-agent";
 import { createConcurrencyCap } from "../delivery/concurrency-cap";
 import { loadKeyRing } from "../delivery/secret-crypto";
+import { createBreaker } from "../health/circuit-breaker";
+import { createTokenBucket } from "../health/rate-limiter";
 import type { RoleContext, RoleHandle } from "./types";
 
 export function startDeliveryRole(ctx: RoleContext): Promise<RoleHandle> {
@@ -12768,6 +12929,13 @@ export function startDeliveryRole(ctx: RoleContext): Promise<RoleHandle> {
     connectTimeoutMs: 5_000,
   });
   const cap = createConcurrencyCap(redis, env.PER_ENDPOINT_CONCURRENCY, 120);
+  const breaker = createBreaker({
+    db,
+    redis,
+    logger,
+    probeTtlSeconds: 120,
+  });
+  const bucket = createTokenBucket(redis);
 
   const processor = createProcessor({
     db,
@@ -12777,6 +12945,13 @@ export function startDeliveryRole(ctx: RoleContext): Promise<RoleHandle> {
     leaseMs: env.DELIVERY_LEASE_MS,
     now: () => new Date(),
     concurrency: cap,
+    breaker: {
+      acquireProbe: (id) => breaker.acquireProbe(id),
+      record: (id, event) => breaker.record(id, event),
+    },
+    rateLimiter: {
+      take: (id, limit, nowMs) => bucket.take(id, limit, nowMs),
+    },
     rescheduleDelayMs: 2_000,
     enqueueDelayed: async (deliveryId, attemptNo, delayMs, tag = "retry") => {
       await queue.add(
@@ -12894,16 +13069,20 @@ import { createPrismaClient } from "@whk/db";
 import { createDeliveryQueue } from "@whk/queue";
 import { reapExpiredLeases } from "../maintenance/reaper";
 import { reconcileOnce } from "../maintenance/reconciler";
+import { createBreaker } from "../health/circuit-breaker";
 import type { RoleContext, RoleHandle } from "./types";
 
 const RECONCILE_MS = 15_000;
 const REAP_MS = 30_000;
+const BREAKER_TICK_MS = 15_000;
 
 export function startMaintenanceRole(ctx: RoleContext): Promise<RoleHandle> {
   const { env, logger } = ctx;
   const db = createPrismaClient(env.DATABASE_URL);
   const redisFactory = () => new Redis(env.REDIS_URL, { maxRetriesPerRequest: null });
+  const redis = redisFactory();
   const queue = createDeliveryQueue(redisFactory);
+  const breaker = createBreaker({ db, redis, logger, probeTtlSeconds: 120 });
 
   const timers: NodeJS.Timeout[] = [];
 
@@ -12919,11 +13098,13 @@ export function startMaintenanceRole(ctx: RoleContext): Promise<RoleHandle> {
 
   every(REAP_MS, () => reapExpiredLeases({ db, logger, now: () => new Date() }), "reaper");
   every(RECONCILE_MS, () => reconcileOnce({ db, logger, queue, batchSize: 200 }), "reconciler");
+  every(BREAKER_TICK_MS, () => breaker.tick(Date.now()), "breaker-tick");
 
   return Promise.resolve({
     stop: async (): Promise<void> => {
       for (const t of timers) clearInterval(t);
       await queue.close();
+      await redis.quit();
       await db.$disconnect();
     },
   });
@@ -13013,6 +13194,139 @@ export type RoleStarter = (ctx: RoleContext) => Promise<RoleHandle>;
 
 
 ================================================
+FILE: apps/worker/test/unit/circuit-breaker.test.ts
+================================================
+import { describe, expect, it, vi } from "vitest";
+import { createBreaker } from "../../src/health/circuit-breaker";
+
+function fakeDeps(row: Record<string, unknown> | null) {
+  const tx = {
+    $queryRaw: vi.fn(() => Promise.resolve(row ? [row] : [])),
+
+    endpoint: {
+      update: vi.fn((_args: { where: { id: string }; data: { status: string } }) =>
+        Promise.resolve({}),
+      ),
+    },
+
+    auditLog: {
+      create: vi.fn(() => Promise.resolve({})),
+    },
+  };
+
+  const db = {
+    $transaction: vi.fn((fn: (t: typeof tx) => Promise<void>) => fn(tx)),
+
+    endpoint: {
+      findMany: vi.fn(() => Promise.resolve([])),
+    },
+  };
+
+  const redis = {
+    set: vi.fn<() => Promise<"OK" | null>>(() => Promise.resolve("OK")),
+    del: vi.fn(() => Promise.resolve(1)),
+  };
+
+  const logger = {
+    warn: vi.fn(),
+  };
+
+  return { db, tx, redis, logger };
+}
+
+describe("breaker record", () => {
+  it("does nothing for a user-paused endpoint", async () => {
+    const d = fakeDeps({
+      status: "user_paused",
+      consecutive_failures: 0,
+      probe_failures: 0,
+      paused_until: null,
+      project_id: "p1",
+    });
+
+    const b = createBreaker({
+      db: d.db as never,
+      redis: d.redis as never,
+      logger: d.logger as never,
+      probeTtlSeconds: 60,
+    });
+
+    await b.record("e1", { type: "failure", nowMs: 0 });
+
+    expect(d.tx.endpoint.update).not.toHaveBeenCalled();
+    expect(d.tx.auditLog.create).not.toHaveBeenCalled();
+  });
+
+  it("writes exactly one audit row when the breaker trips", async () => {
+    const d = fakeDeps({
+      status: "active",
+      consecutive_failures: 9,
+      probe_failures: 0,
+      paused_until: null,
+      project_id: "p1",
+    });
+
+    const b = createBreaker({
+      db: d.db as never,
+      redis: d.redis as never,
+      logger: d.logger as never,
+      probeTtlSeconds: 60,
+    });
+
+    await b.record("e1", { type: "failure", nowMs: 0 });
+
+    expect(d.tx.auditLog.create).toHaveBeenCalledTimes(1);
+    expect(d.tx.endpoint.update).toHaveBeenCalledTimes(1);
+
+    const updateCall = d.tx.endpoint.update.mock.calls[0];
+
+    expect(updateCall?.[0].data).toMatchObject({
+      status: "paused",
+    });
+  });
+});
+
+describe("probe lock", () => {
+  it("grants a single probe and releases it", async () => {
+    const d = fakeDeps(null);
+
+    const b = createBreaker({
+      db: d.db as never,
+      redis: d.redis as never,
+      logger: d.logger as never,
+      probeTtlSeconds: 60,
+    });
+
+    const release = await b.acquireProbe("e1");
+
+    expect(release).not.toBeNull();
+
+    if (release) {
+      await release();
+    }
+
+    expect(d.redis.del).toHaveBeenCalledWith("breaker:probe:e1");
+  });
+
+  it("returns null when a probe is already in flight", async () => {
+    const d = fakeDeps(null);
+
+    d.redis.set.mockResolvedValue(null);
+
+    const b = createBreaker({
+      db: d.db as never,
+      redis: d.redis as never,
+      logger: d.logger as never,
+      probeTtlSeconds: 60,
+    });
+
+    expect(await b.acquireProbe("e1")).toBeNull();
+  });
+});
+
+
+
+================================================
 FILE: apps/worker/test/unit/parse-roles.test.ts
 ================================================
 import { describe, expect, it } from "vitest";
@@ -13037,6 +13351,212 @@ describe("parseRoles", () => {
 
   it("rejects an empty value", () => {
     expect(() => parseRoles("")).toThrow(/must not be empty/);
+  });
+});
+
+
+
+================================================
+FILE: apps/worker/test/unit/processor-gating.test.ts
+================================================
+import { describe, expect, it, vi } from "vitest";
+import { createProcessor, type ProcessorDeps } from "../../src/delivery/processor";
+
+interface TestBreaker {
+  acquireProbe: ProcessorDeps["breaker"]["acquireProbe"];
+  record: ProcessorDeps["breaker"]["record"];
+}
+
+interface DeliveryUpdateArgs {
+  where: Record<string, unknown>;
+  data: Record<string, unknown>;
+}
+
+function createDeliveryUpdateMock() {
+  return vi.fn((_args: DeliveryUpdateArgs) => Promise.resolve({}));
+}
+
+function createBreakerMock(): TestBreaker {
+  return {
+    acquireProbe: vi.fn(() => Promise.resolve(null)),
+    record: vi.fn(() => Promise.resolve()),
+  };
+}
+
+function build(endpoint: Record<string, unknown>) {
+  const db = {
+    $queryRaw: vi.fn(() =>
+      Promise.resolve([
+        {
+          id: "d1",
+          event_id: "ev",
+          endpoint_id: "e1",
+          attempt_count: 2,
+        },
+      ]),
+    ),
+    endpoint: {
+      findUnique: vi.fn(() => Promise.resolve({ ...endpoint, secrets: [] })),
+    },
+    event: { findUniqueOrThrow: vi.fn() },
+    deliveryAttempt: { create: vi.fn() },
+    delivery: { update: createDeliveryUpdateMock() },
+  };
+
+  const send = vi.fn();
+  const enqueueDelayed = vi.fn(() => Promise.resolve());
+
+  const processor = createProcessor({
+    db: db as never,
+    logger: {
+      debug: vi.fn(),
+      warn: vi.fn(),
+      error: vi.fn(),
+    } as never,
+    dispatcher: {} as never,
+    keyRing: { keys: new Map() },
+    leaseMs: 60_000,
+    now: () => new Date(1_000_000),
+    concurrency: {
+      acquire: vi.fn(() => Promise.resolve(() => Promise.resolve())),
+    },
+    breaker: createBreakerMock(),
+    rateLimiter: {
+      take: vi.fn(() => Promise.resolve({ allowed: true, retryAfterMs: 0 })),
+    },
+    rescheduleDelayMs: 2000,
+    enqueueDelayed,
+  });
+
+  return { processor, db, send, enqueueDelayed };
+}
+
+describe("processor gates never consume retry budget", () => {
+  it("defers a breaker-paused delivery without touching attempt_count", async () => {
+    const future = new Date(1_000_000 + 60_000);
+
+    const { processor, db, enqueueDelayed } = build({
+      id: "e1",
+      url: "https://x.example",
+      timeoutMs: 1000,
+      status: "paused",
+      pausedUntil: future,
+      rateLimitPerMin: null,
+    });
+
+    await processor({ data: { deliveryId: "d1" } });
+
+    const updateCall = db.delivery.update.mock.calls[0];
+
+    expect(updateCall?.[0].data).not.toHaveProperty("attemptCount");
+    expect(updateCall?.[0].data.status).toBe("pending");
+
+    expect(enqueueDelayed).toHaveBeenCalledWith("d1", 2, 60_000, "state");
+  });
+
+  it("defers a user-paused delivery without touching attempt_count", async () => {
+    const { processor, db } = build({
+      id: "e1",
+      url: "https://x.example",
+      timeoutMs: 1000,
+      status: "user_paused",
+      pausedUntil: null,
+      rateLimitPerMin: null,
+    });
+
+    await processor({ data: { deliveryId: "d1" } });
+
+    const updateCall = db.delivery.update.mock.calls[0];
+
+    expect(updateCall?.[0].data).not.toHaveProperty("attemptCount");
+  });
+
+  it("marks a delivery to a disabled endpoint dead with a reason", async () => {
+    const { processor, db } = build({
+      id: "e1",
+      url: "https://x.example",
+      timeoutMs: 1000,
+      status: "disabled",
+      pausedUntil: null,
+      rateLimitPerMin: null,
+    });
+
+    await processor({ data: { deliveryId: "d1" } });
+
+    const updateCall = db.delivery.update.mock.calls[0];
+
+    expect(updateCall?.[0].data).toMatchObject({
+      status: "dead",
+      deadReason: "endpoint_disabled",
+    });
+  });
+
+  it("defers a rate-limited delivery by the bucket's retry-after", async () => {
+    const db = {
+      $queryRaw: vi.fn(() =>
+        Promise.resolve([
+          {
+            id: "d1",
+            event_id: "ev",
+            endpoint_id: "e1",
+            attempt_count: 0,
+          },
+        ]),
+      ),
+      endpoint: {
+        findUnique: vi.fn(() =>
+          Promise.resolve({
+            id: "e1",
+            url: "https://x.example",
+            timeoutMs: 1000,
+            status: "active",
+            pausedUntil: null,
+            rateLimitPerMin: 60,
+            secrets: [],
+          }),
+        ),
+      },
+      event: { findUniqueOrThrow: vi.fn() },
+      deliveryAttempt: { create: vi.fn() },
+      delivery: { update: createDeliveryUpdateMock() },
+    };
+
+    const enqueueDelayed = vi.fn(() => Promise.resolve());
+
+    const processor = createProcessor({
+      db: db as never,
+      logger: {
+        debug: vi.fn(),
+        warn: vi.fn(),
+        error: vi.fn(),
+      } as never,
+      dispatcher: {} as never,
+      keyRing: { keys: new Map() },
+      leaseMs: 60_000,
+      now: () => new Date(1_000_000),
+      concurrency: {
+        acquire: vi.fn(() => Promise.resolve(() => Promise.resolve())),
+      },
+      breaker: createBreakerMock(),
+      rateLimiter: {
+        take: vi.fn(() =>
+          Promise.resolve({
+            allowed: false,
+            retryAfterMs: 1500,
+          }),
+        ),
+      },
+      rescheduleDelayMs: 2000,
+      enqueueDelayed,
+    });
+
+    await processor({ data: { deliveryId: "d1" } });
+
+    expect(enqueueDelayed).toHaveBeenCalledWith("d1", 0, 1500, "rl");
+
+    const updateCall = db.delivery.update.mock.calls[0];
+
+    expect(updateCall?.[0].data).not.toHaveProperty("attemptCount");
   });
 });
 
@@ -13095,6 +13615,39 @@ describe("delivery processor claim guard", () => {
 
     expect(db.endpoint.findUnique).not.toHaveBeenCalled();
     expect(db.delivery.update).not.toHaveBeenCalled();
+  });
+});
+
+
+
+================================================
+FILE: apps/worker/test/unit/rate-limiter.test.ts
+================================================
+import { describe, expect, it, vi } from "vitest";
+import { createTokenBucket } from "../../src/health/rate-limiter";
+
+describe("createTokenBucket", () => {
+  it("passes capacity, per-second refill and the clock to the script", async () => {
+    const eval_ = vi.fn(() => Promise.resolve([1, 0]));
+    const bucket = createTokenBucket({ eval: eval_ } as never);
+
+    const r = await bucket.take("e1", 60, 1_000);
+
+    expect(eval_).toHaveBeenCalledWith(
+      expect.any(String),
+      1,
+      "rl:bucket:e1",
+      "60",
+      "1",
+      "1000",
+      "1",
+    );
+    expect(r).toEqual({ allowed: true, retryAfterMs: 0 });
+  });
+
+  it("reports denial with the wait time", async () => {
+    const bucket = createTokenBucket({ eval: vi.fn(() => Promise.resolve([0, 750])) } as never);
+    expect(await bucket.take("e1", 60, 0)).toEqual({ allowed: false, retryAfterMs: 750 });
   });
 });
 
@@ -13271,7 +13824,8 @@ datasource db {
 }
 
 enum EndpointStatus{
-  active 
+  active
+  user_paused
   paused
   half_open
   disabled
@@ -13373,7 +13927,7 @@ model Endpoint {
   rateLimitPerMin Int?           @map("rate_limit_per_min")
   // Circuit breaker bookkeeping
   pausedUntil     DateTime?      @map("paused_until")
-  failureWindowStart DateTime?   @map("failure_window_start")
+  probeFailures       Int            @default(0) @map("probe_failures")
   consecutiveFailures Int        @default(0) @map("consecutive_failures")
   createdAt       DateTime       @default(now()) @map("created_at")
   updatedAt       DateTime       @updatedAt @map("updated_at")
@@ -13824,7 +14378,7 @@ export * from "./signing";
 
 export * from "./backoff";
 
-export * from "./state-machine.js"
+export * from "./state-machine.js";
 
 
 
@@ -14235,7 +14789,13 @@ export function step(
         if (n >= cfg.failureThreshold) {
           const until = e.nowMs + cfg.pauseMs;
           return {
-            next: { ...s, state: "paused", consecutiveFailures: n, probeFailures: 0, pausedUntilMs: until },
+            next: {
+              ...s,
+              state: "paused",
+              consecutiveFailures: n,
+              probeFailures: 0,
+              pausedUntilMs: until,
+            },
             transition: { type: "paused", until },
           };
         }
@@ -14246,41 +14806,56 @@ export function step(
 
     case "paused": {
       if (e.type === "manual_resume") {
-        return { next: { ...s, state: "active", consecutiveFailures: 0, pausedUntilMs: null }, transition: { type: "recovered" } };
+        return {
+          next: { ...s, state: "active", consecutiveFailures: 0, pausedUntilMs: null },
+          transition: { type: "recovered" },
+        };
       }
       if (e.type === "tick" && s.pausedUntilMs !== null && e.nowMs >= s.pausedUntilMs) {
-        return { next: { ...s, state: "half_open", pausedUntilMs: null }, transition: { type: "half_open" } };
+        return {
+          next: { ...s, state: "half_open", pausedUntilMs: null },
+          transition: { type: "half_open" },
+        };
       }
       return none(s);
     }
 
     case "half_open": {
       if (e.type === "success") {
-        return { next: { state: "active", consecutiveFailures: 0, probeFailures: 0, pausedUntilMs: null }, transition: { type: "recovered" } };
+        return {
+          next: { state: "active", consecutiveFailures: 0, probeFailures: 0, pausedUntilMs: null },
+          transition: { type: "recovered" },
+        };
       }
       if (e.type === "failure") {
         const pf = s.probeFailures + 1;
         if (pf >= cfg.maxProbeFailures) {
-          return { next: { ...s, state: "disabled", probeFailures: pf }, transition: { type: "disabled" } };
+          return {
+            next: { ...s, state: "disabled", probeFailures: pf },
+            transition: { type: "disabled" },
+          };
         }
         const until = e.nowMs + cfg.pauseMs;
-        
-            return {
-              next: {
-                ...s,
-                state: "paused",
-                probeFailures: pf,
-                pausedUntilMs: until,
-              },
-              transition: { type: "paused", until },
-            };
-          }
+
+        return {
+          next: {
+            ...s,
+            state: "paused",
+            probeFailures: pf,
+            pausedUntilMs: until,
+          },
+          transition: { type: "paused", until },
+        };
+      }
       return none(s);
     }
 
     case "disabled": {
       if (e.type === "manual_resume") {
-        return { next: { state: "active", consecutiveFailures: 0, probeFailures: 0, pausedUntilMs: null }, transition: { type: "recovered" } };
+        return {
+          next: { state: "active", consecutiveFailures: 0, probeFailures: 0, pausedUntilMs: null },
+          transition: { type: "recovered" },
+        };
       }
       return none(s);
     }
@@ -14289,6 +14864,7 @@ export function step(
       return assertNever(s.state);
   }
 }
+
 
 
 ================================================
@@ -14709,6 +15285,109 @@ describe("isBlockedHostname", () => {
 
   it("allows ordinary hostnames", () => {
     expect(isBlockedHostname("hooks.example.com")).toBe(false);
+  });
+});
+
+
+
+================================================
+FILE: packages/domain/test/unit/state-machine.test.ts
+================================================
+import { describe, expect, it } from "vitest";
+import { DEFAULT_BREAKER, step, type BreakerSnapshot } from "../../src/index";
+
+const cfg = { failureThreshold: 3, pauseMs: 1000, maxProbeFailures: 2 };
+const fresh = (over: Partial<BreakerSnapshot> = {}): BreakerSnapshot => ({
+  state: "active",
+  consecutiveFailures: 0,
+  probeFailures: 0,
+  pausedUntilMs: null,
+  ...over,
+});
+
+describe("breaker: active", () => {
+  it("counts failures below the threshold without transitioning", () => {
+    const r = step(fresh(), { type: "failure", nowMs: 0 }, cfg);
+    expect(r.next.state).toBe("active");
+    expect(r.next.consecutiveFailures).toBe(1);
+    expect(r.transition.type).toBe("none");
+  });
+
+  it("trips to paused exactly at the threshold", () => {
+    let s = fresh();
+    s = step(s, { type: "failure", nowMs: 0 }, cfg).next;
+    s = step(s, { type: "failure", nowMs: 0 }, cfg).next;
+    const r = step(s, { type: "failure", nowMs: 500 }, cfg);
+    expect(r.next.state).toBe("paused");
+    expect(r.next.pausedUntilMs).toBe(1500);
+    expect(r.transition).toEqual({ type: "paused", until: 1500 });
+  });
+
+  it("a success resets the consecutive failure count", () => {
+    let s = fresh({ consecutiveFailures: 2 });
+    s = step(s, { type: "success" }, cfg).next;
+    expect(s.consecutiveFailures).toBe(0);
+  });
+});
+
+describe("breaker: paused", () => {
+  const paused = fresh({ state: "paused", pausedUntilMs: 1000 });
+
+  it("ignores ticks before the deadline", () => {
+    expect(step(paused, { type: "tick", nowMs: 999 }, cfg).transition.type).toBe("none");
+  });
+
+  it("moves to half_open at the deadline", () => {
+    const r = step(paused, { type: "tick", nowMs: 1000 }, cfg);
+    expect(r.next.state).toBe("half_open");
+    expect(r.transition.type).toBe("half_open");
+  });
+
+  it("ignores failures and successes (no traffic should reach a paused breaker)", () => {
+    expect(step(paused, { type: "success" }, cfg).next.state).toBe("paused");
+    expect(step(paused, { type: "failure", nowMs: 5 }, cfg).next.state).toBe("paused");
+  });
+});
+
+describe("breaker: half_open", () => {
+  const probing = fresh({ state: "half_open" });
+
+  it("recovers on a successful probe", () => {
+    const r = step(probing, { type: "success" }, cfg);
+    expect(r.next.state).toBe("active");
+    expect(r.transition.type).toBe("recovered");
+  });
+
+  it("re-pauses on a failed probe below the probe limit", () => {
+    const r = step(probing, { type: "failure", nowMs: 2000 }, cfg);
+    expect(r.next.state).toBe("paused");
+    expect(r.next.probeFailures).toBe(1);
+    expect(r.next.pausedUntilMs).toBe(3000);
+  });
+
+  it("disables after maxProbeFailures failed probes", () => {
+    const once = step(probing, { type: "failure", nowMs: 0 }, cfg).next;
+    const halfAgain = { ...once, state: "half_open" as const };
+    const r = step(halfAgain, { type: "failure", nowMs: 0 }, cfg);
+    expect(r.next.state).toBe("disabled");
+    expect(r.transition.type).toBe("disabled");
+  });
+});
+
+describe("breaker: disabled", () => {
+  const disabled = fresh({ state: "disabled" });
+
+  it("ignores everything except manual resume", () => {
+    expect(step(disabled, { type: "tick", nowMs: 1e12 }, cfg).next.state).toBe("disabled");
+    expect(step(disabled, { type: "success" }, cfg).next.state).toBe("disabled");
+    expect(step(disabled, { type: "manual_resume" }, cfg).next.state).toBe("active");
+  });
+});
+
+describe("breaker: default config", () => {
+  it("uses the documented defaults", () => {
+    expect(DEFAULT_BREAKER.failureThreshold).toBe(10);
+    expect(DEFAULT_BREAKER.maxProbeFailures).toBe(3);
   });
 });
 
