@@ -6,6 +6,7 @@ import {
   createEventBodySchema,
   eventParamsSchema,
   idempotencyHeaderSchema,
+  listEventsQuery,
 } from "./events.schemas.js";
 import type { EventsService } from "./events.service.js";
 
@@ -35,8 +36,9 @@ export function createEventsController(service: EventsService) {
     },
 
     list: async (req: Request, res: Response) => {
-      const events = await service.list(requireProject(req).id);
-      res.json({ data: events.map(dto) });
+      const q = parse(listEventsQuery, req.query);
+      const page = await service.list(requireProject(req).id, q.cursor, q.limit);
+      res.json({ data: page.data.map(dto), nextCursor: page.nextCursor });
     },
 
     get: async (req: Request, res: Response) => {

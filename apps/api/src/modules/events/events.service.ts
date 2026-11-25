@@ -5,6 +5,7 @@ import { AppError } from "../../lib/errors.js";
 import type { AuditService } from "../audit/audit.service.js";
 import type { EventsRepository } from "./events.repository.js";
 import { captureTraceContext } from "@whk/observability";
+import { decodeCursor, encodeCursor } from "../../lib/cursor.js";
 
 export const MAX_PAYLOAD_BYTES = 256 * 1024;
 
@@ -78,8 +79,24 @@ export class EventsService {
     return { event: existing, replayed: true };
   }
 
-  list(projectId: string) {
-    return this.repo.listByProject(projectId, 100);
+  async list(projectId: string, cursorRaw: string | undefined, limit: number) {
+    const c = decodeCursor(cursorRaw);
+    // Fetch one extra row to learn whether another page exists without a COUNT query.
+    const rows = await this.repo.listByProject(
+      projectId,
+      limit + 1,
+      c ? { createdAt: new Date(c.createdAt), id: c.id } : null,
+    );
+    const hasMore = rows.length > limit;
+    const page = hasMore ? rows.slice(0, limit) : rows;
+    const last = page.at(-1);
+    return {
+      data: page,
+      nextCursor:
+        hasMore && last
+          ? encodeCursor({ createdAt: last.createdAt.toISOString(), id: last.id })
+          : null,
+    };
   }
 
   async get(projectId: string, id: string): Promise<Event> {

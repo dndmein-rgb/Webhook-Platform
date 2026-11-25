@@ -12,3 +12,8 @@ export const createEventBodySchema = z
 export const idempotencyHeaderSchema = z.string().trim().min(1).max(255);
 
 export const eventParamsSchema = z.object({ eventId: z.string().min(1).max(64) });
+
+export const listEventsQuery = z.object({
+  cursor: z.string().max(512).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+});

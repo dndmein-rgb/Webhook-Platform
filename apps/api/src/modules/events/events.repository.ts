@@ -44,9 +44,22 @@ export class EventsRepository {
     }
   }
 
-  listByProject(projectId: string, limit: number): Promise<Event[]> {
+  /** Keyset pagination on (createdAt, id). Matches the deliveries index ordering. */
+  listByProject(
+    projectId: string,
+    limit: number,
+    cursor: { createdAt: Date; id: string } | null,
+  ): Promise<Event[]> {
     return this.db.event.findMany({
-      where: { projectId },
+      where: {
+        projectId,
+        ...(cursor && {
+          OR: [
+            { createdAt: { lt: cursor.createdAt } },
+            { createdAt: cursor.createdAt, id: { lt: cursor.id } },
+          ],
+        }),
+      },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: limit,
     });
