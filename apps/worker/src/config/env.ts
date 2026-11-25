@@ -21,6 +21,9 @@ const schema = z.object({
     .transform((v) => v === "true"),
   SECRET_ENCRYPTION_KEYS: z.string().min(1),
   SECRET_ENCRYPTION_ACTIVE_KEY_ID: z.coerce.number().int().positive(),
+  RETENTION_ATTEMPT_DAYS: z.coerce.number().int().min(1).max(3650).default(30),
+  RETENTION_OUTBOX_DAYS: z.coerce.number().int().min(1).max(3650).default(7),
+  RETENTION_BATCH_SIZE: z.coerce.number().int().min(100).max(10_000).default(1000),
 });
 
 export type WorkerEnv = z.infer<typeof schema>;
