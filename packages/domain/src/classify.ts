@@ -42,7 +42,7 @@ function classifyStatus(status: number, retryAfterSeconds: number | null): Class
     return { action: "dead", reason: "gone", disableEndpoint: true };
   }
 
-  if (status === 408 || status === 425 || status === 429 || status >= 500) {
+  if (status === 408 || status === 425 || status === 429 || (status >= 500 && status <= 599)) {
     return { action: "retry", reason: `http_${String(status)}`, retryAfterSeconds };
   }
 

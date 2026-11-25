@@ -169,7 +169,14 @@ Directory structure:
     │   │   └── .gitkeep
     │   ├── grafana/
     │   │   ├── whk-overview.json
-    │   │   └── .gitkeep
+    │   │   ├── .gitkeep
+    │   │   ├── dashboards/
+    │   │   │   └── whk-overview.json
+    │   │   └── provisioning/
+    │   │       ├── dashboards/
+    │   │       │   └── dashboards.yml
+    │   │       └── datasources/
+    │   │           └── datasources.yml
     │   └── prometheus/
     │       ├── prometheus.yml
     │       └── .gitkeep
@@ -321,6 +328,38 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    command: ["--config.file=/etc/prometheus/prometheus.yml"]
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infra/alerts:/etc/prometheus/alerts:ro
+    ports:
+      - "9090:9090"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true" # local demo only
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "3001:3000"
+    depends_on:
+      - prometheus
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.62.0
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports:
+      - "16686:16686" # UI
+      - "4318:4318" # OTLP/HTTP ingest
 
 volumes:
   whk_postgres_data:
@@ -7680,6 +7719,10 @@ SECRET_ROTATION_GRACE_HOURS=24
 ENDPOINT_ALLOW_HTTP=true
 ENDPOINT_ALLOW_PRIVATE_NETWORKS=true
 
+OTEL_SERVICE_NAME=whk-api
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
+METRICS_PORT=9464
+
 
 ================================================
 FILE: .nvmrc
@@ -7912,7 +7955,7 @@ export function createApp(d: AppDeps): Express {
   app.set("trust proxy", d.env.TRUST_PROXY_HOPS);
 
   // Request context and security middleware.
-  app.use(requestContext(d.logger));
+  app.use(requestContext(d.logger, d.metrics));
   app.use(helmet());
 
   app.use(
@@ -8048,7 +8091,7 @@ FILE: apps/api/src/main.ts
 ================================================
 import { Redis } from "ioredis";
 import { createPrismaClient } from "@whk/db";
-import { createLogger, createMetrics } from "@whk/observability";
+import { createLogger, createMetrics, initTracing } from "@whk/observability";
 import { createApp } from "./app.js";
 import { loadEnv } from "./config/env.js";
 import { ApiKeysRepository } from "./modules/api-keys/api-keys.repository.js";
@@ -8076,6 +8119,8 @@ import { DeliveriesRepository } from "./modules/deliveries/deliveries.repository
 async function main(): Promise<void> {
   // Fail fast: an invalid env stops startup before any connection is opened.
   const env = loadEnv(process.env);
+  // Must run before any span is created, so it sits before app wiring.
+  const tracing = initTracing({ otlpEndpoint: env.OTEL_EXPORTER_OTLP_ENDPOINT });
   const logger = createLogger({
     service: "api",
     level: env.LOG_LEVEL,
@@ -8178,6 +8223,7 @@ async function main(): Promise<void> {
       void (async () => {
         try {
           await redis.quit();
+          await tracing.shutdown(); // flushes buffered spans before exit
           await prisma.$disconnect();
           logger.info("shutdown complete");
           process.exit(0);
@@ -8239,6 +8285,7 @@ export const envSchema = z
     DATABASE_URL: z.url(),
     REDIS_URL: z.url(),
     SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().positive().default(10_000),
+    OTEL_EXPORTER_OTLP_ENDPOINT: z.url().optional(),
     JWT_KID: z.string().min(1),
     JWT_PRIVATE_KEY_PEM: z
       .string()
@@ -8780,34 +8827,86 @@ export function createRateLimiter(redis: Redis, logger: Logger) {
 FILE: apps/api/src/middleware/request-context.ts
 ================================================
 import { randomUUID } from "node:crypto";
-import type { RequestHandler } from "express";
-import { runWithContext, type Logger } from "@whk/observability";
+import type { Request, RequestHandler } from "express";
+import {
+  context,
+  propagation,
+  runWithContext,
+  SpanKind,
+  SpanStatusCode,
+  trace,
+  tracer,
+  type Logger,
+  type Metrics,
+} from "@whk/observability";
 
 // Accept a caller-supplied id only if it is boring: it ends up in logs and headers.
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9._-]{8,128}$/;
 
-export function requestContext(logger: Logger): RequestHandler {
+// Path segments that look like generated IDs (cuid, uuid). Replaced to keep label cardinality bounded.
+const ID_SEGMENT = /\/[A-Za-z0-9_-]{20,}(?=\/|$)/g;
+
+/** Route template for metric labels and span names. Unmatched requests share one label. */
+function routeTemplate(req: Request): string {
+  const matched = (req as { route?: { path?: unknown } }).route?.path;
+  if (typeof matched !== "string") return "unmatched";
+  return `${req.baseUrl}${matched}`.replace(ID_SEGMENT, "/:id");
+}
+
+export function requestContext(logger: Logger, metrics: Metrics): RequestHandler {
   return (req, res, next) => {
     const incoming = req.header("x-request-id");
     const requestId =
       incoming !== undefined && REQUEST_ID_PATTERN.test(incoming) ? incoming : randomUUID();
-
     res.setHeader("x-request-id", requestId);
+
+    // Continue an upstream trace if the caller sent a W3C traceparent header.
+    const parent = propagation.extract(context.active(), req.headers);
+    const span = tracer.startSpan(
+      "HTTP request",
+      { kind: SpanKind.SERVER, attributes: { "http.request.method": req.method } },
+      parent,
+    );
+    const traceId = span.spanContext().traceId;
+    const activeContext = trace.setSpan(parent, span);
     const startedAt = process.hrtime.bigint();
 
     res.on("finish", () => {
-      const durationMs = Number(process.hrtime.bigint() - startedAt) / 1e6;
+      const route = routeTemplate(req);
+      const durationSeconds = Number(process.hrtime.bigint() - startedAt) / 1e9;
+
+      metrics.httpRequestDuration.observe(
+        { method: req.method, route, status: String(res.statusCode) },
+        durationSeconds,
+      );
+
+      span.updateName(`${req.method} ${route}`);
+      span.setAttributes({
+        "http.route": route,
+        "http.response.status_code": res.statusCode,
+      });
+      if (res.statusCode >= 500) span.setStatus({ code: SpanStatusCode.ERROR });
+      span.end();
+
       // Event emitters don't carry AsyncLocalStorage, so re-enter the context for this line.
-      runWithContext({ requestId }, () => {
+      runWithContext({ requestId, traceId }, () => {
         logger.info(
-          { method: req.method, path: req.path, status: res.statusCode, durationMs },
+          {
+            method: req.method,
+            path: req.path,
+            status: res.statusCode,
+            durationMs: durationSeconds * 1000,
+          },
           "request completed",
         );
       });
     });
 
-    runWithContext({ requestId }, () => {
-      next();
+    // The active span must wrap next() so ingest's captureTraceContext() sees it.
+    context.with(activeContext, () => {
+      runWithContext({ requestId, traceId }, () => {
+        next();
+      });
     });
   };
 }
@@ -10466,6 +10565,7 @@ import {
   createEventBodySchema,
   eventParamsSchema,
   idempotencyHeaderSchema,
+  listEventsQuery,
 } from "./events.schemas.js";
 import type { EventsService } from "./events.service.js";
 
@@ -10495,8 +10595,9 @@ export function createEventsController(service: EventsService) {
     },
 
     list: async (req: Request, res: Response) => {
-      const events = await service.list(requireProject(req).id);
-      res.json({ data: events.map(dto) });
+      const q = parse(listEventsQuery, req.query);
+      const page = await service.list(requireProject(req).id, q.cursor, q.limit);
+      res.json({ data: page.data.map(dto), nextCursor: page.nextCursor });
     },
 
     get: async (req: Request, res: Response) => {
@@ -10560,9 +10661,22 @@ export class EventsRepository {
     }
   }
 
-  listByProject(projectId: string, limit: number): Promise<Event[]> {
+  /** Keyset pagination on (createdAt, id). Matches the deliveries index ordering. */
+  listByProject(
+    projectId: string,
+    limit: number,
+    cursor: { createdAt: Date; id: string } | null,
+  ): Promise<Event[]> {
     return this.db.event.findMany({
-      where: { projectId },
+      where: {
+        projectId,
+        ...(cursor && {
+          OR: [
+            { createdAt: { lt: cursor.createdAt } },
+            { createdAt: cursor.createdAt, id: { lt: cursor.id } },
+          ],
+        }),
+      },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: limit,
     });
@@ -10625,6 +10739,11 @@ export const idempotencyHeaderSchema = z.string().trim().min(1).max(255);
 
 export const eventParamsSchema = z.object({ eventId: z.string().min(1).max(64) });
 
+export const listEventsQuery = z.object({
+  cursor: z.string().max(512).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+});
+
 
 
 ================================================
@@ -10637,6 +10756,7 @@ import { AppError } from "../../lib/errors.js";
 import type { AuditService } from "../audit/audit.service.js";
 import type { EventsRepository } from "./events.repository.js";
 import { captureTraceContext } from "@whk/observability";
+import { decodeCursor, encodeCursor } from "../../lib/cursor.js";
 
 export const MAX_PAYLOAD_BYTES = 256 * 1024;
 
@@ -10710,8 +10830,24 @@ export class EventsService {
     return { event: existing, replayed: true };
   }
 
-  list(projectId: string) {
-    return this.repo.listByProject(projectId, 100);
+  async list(projectId: string, cursorRaw: string | undefined, limit: number) {
+    const c = decodeCursor(cursorRaw);
+    // Fetch one extra row to learn whether another page exists without a COUNT query.
+    const rows = await this.repo.listByProject(
+      projectId,
+      limit + 1,
+      c ? { createdAt: new Date(c.createdAt), id: c.id } : null,
+    );
+    const hasMore = rows.length > limit;
+    const page = hasMore ? rows.slice(0, limit) : rows;
+    const last = page.at(-1);
+    return {
+      data: page,
+      nextCursor:
+        hasMore && last
+          ? encodeCursor({ createdAt: last.createdAt.toISOString(), id: last.id })
+          : null,
+    };
   }
 
   async get(projectId: string, id: string): Promise<Event> {
@@ -12344,8 +12480,15 @@ export default defineConfig({
 ================================================
 FILE: apps/worker/src/main.ts
 ================================================
+import { createServer, type Server } from "node:http";
 import { parseArgs } from "node:util";
-import { createLogger, createMetrics } from "@whk/observability";
+import {
+  createLogger,
+  createMetrics,
+  initTracing,
+  type Logger,
+  type Metrics,
+} from "@whk/observability";
 import { loadEnv } from "./config/env";
 import { ROLE_STARTERS } from "./roles";
 import { parseRoles } from "./roles/parse-roles";
@@ -12353,6 +12496,32 @@ import { parseRoles } from "./roles/parse-roles";
 function fatal(error: unknown): never {
   console.error(error instanceof Error ? error.message : String(error));
   process.exit(1);
+}
+
+/** One scrape endpoint per process. Every role writes to the same registry. */
+function startMetricsServer(metrics: Metrics, port: number, logger: Logger): Server {
+  const server = createServer((req, res) => {
+    if (req.url !== "/metrics") {
+      res.statusCode = 404;
+      res.end();
+      return;
+    }
+    metrics.registry
+      .metrics()
+      .then((text) => {
+        res.setHeader("content-type", metrics.registry.contentType);
+        res.end(text);
+      })
+      .catch((err: unknown) => {
+        logger.error({ err }, "failed to collect metrics");
+        res.statusCode = 500;
+        res.end("Failed to collect metrics");
+      });
+  });
+  server.listen(port, () => {
+    logger.info({ port }, "metrics listening");
+  });
+  return server;
 }
 
 async function main(): Promise<void> {
@@ -12365,13 +12534,19 @@ async function main(): Promise<void> {
     level: env.LOG_LEVEL,
     pretty: env.NODE_ENV === "development",
   });
+
+  // Tracing before any role starts, so every span the processor creates is exported.
+  const tracing = initTracing({ otlpEndpoint: env.OTEL_EXPORTER_OTLP_ENDPOINT });
+  const metrics = createMetrics();
+  const metricsServer = startMetricsServer(metrics, env.METRICS_PORT, logger);
+
   logger.info({ roles }, "worker starting");
 
   process.on("unhandledRejection", (reason) => {
     logger.fatal({ err: reason }, "unhandled rejection");
     process.exit(1);
   });
-  const metrics = createMetrics();
+
   const handles = await Promise.all(
     roles.map((name) =>
       ROLE_STARTERS[name]({ logger: logger.child({ role: name }), env, metrics }),
@@ -12390,10 +12565,13 @@ async function main(): Promise<void> {
     }, env.SHUTDOWN_TIMEOUT_MS);
     force.unref();
 
-    void Promise.allSettled(handles.map((h) => h.stop())).then(() => {
+    void (async () => {
+      await Promise.allSettled(handles.map((h) => h.stop()));
+      metricsServer.close();
+      await tracing.shutdown(); // flush the last spans before exit
       logger.info("worker stopped");
       process.exit(0);
-    });
+    })();
   };
 
   process.on("SIGINT", () => {
@@ -12459,7 +12637,8 @@ const schema = z.object({
   DATABASE_URL: z.url(),
   REDIS_URL: z.url(),
   SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().positive().default(10_000),
-
+  OTEL_EXPORTER_OTLP_ENDPOINT: z.url().optional(),
+  METRICS_PORT: z.coerce.number().int().min(1).max(65535).default(9464),
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(200).default(20),
   PER_ENDPOINT_CONCURRENCY: z.coerce.number().int().min(1).max(50).default(3),
   DELIVERY_LEASE_MS: z.coerce.number().int().min(5_000).max(300_000).default(60_000),
@@ -13674,10 +13853,17 @@ export function createTokenBucket(redis: Redis): TokenBucket {
 FILE: apps/worker/src/maintenance/gauge.ts
 ================================================
 import type { DbClient } from "@whk/db";
+import { QUEUE_NAMES, type DeliveryJobData } from "@whk/queue";
 import type { Metrics } from "@whk/observability";
+import type { Queue } from "bullmq";
 
-/** One cheap query per gauge. All use indexed columns (status + next_attempt_at, status + created_at). */
-export async function refreshGauges(db: DbClient, m: Metrics, now: Date): Promise<void> {
+/** One cheap query per gauge. Indexed columns: (status, next_attempt_at), (status, created_at). */
+export async function refreshGauges(
+  db: DbClient,
+  queue: Queue<DeliveryJobData>,
+  m: Metrics,
+  now: Date,
+): Promise<void> {
   const [oldest] = await db.$queryRaw<{ age: number | null }[]>`
     SELECT EXTRACT(EPOCH FROM (${now}::timestamptz - MIN(next_attempt_at)))::float AS age
     FROM deliveries WHERE status = 'pending' AND next_attempt_at <= ${now}
@@ -13692,6 +13878,9 @@ export async function refreshGauges(db: DbClient, m: Metrics, now: Date): Promis
 
   const dead = await db.delivery.count({ where: { status: "dead" } });
   m.dlqSize.set(dead);
+
+  const waiting = await queue.getWaitingCount();
+  m.queueDepth.set({ queue: QUEUE_NAMES.delivery }, waiting);
 }
 
 
@@ -13938,22 +14127,22 @@ export const ROLE_STARTERS: Record<RoleName, RoleStarter> = {
 ================================================
 FILE: apps/worker/src/roles/maintenance.role.ts
 ================================================
-import { createServer } from "node:http";
 import { Redis } from "ioredis";
 import { createPrismaClient } from "@whk/db";
 import { createDeliveryQueue } from "@whk/queue";
 import { reapExpiredLeases } from "../maintenance/reaper";
 import { reconcileOnce } from "../maintenance/reconciler";
+import { refreshGauges } from "../maintenance/gauge";
 import { createBreaker } from "../health/circuit-breaker";
 import type { RoleContext, RoleHandle } from "./types";
-import { refreshGauges } from "../maintenance/gauge";
 
-const RECONCILE_MS = 15_000;
+const GAUGE_MS = 15_000;
 const REAP_MS = 30_000;
+const RECONCILE_MS = 15_000;
 const BREAKER_TICK_MS = 15_000;
 
 export function startMaintenanceRole(ctx: RoleContext): Promise<RoleHandle> {
-  const { env, logger } = ctx;
+  const { env, logger, metrics } = ctx;
 
   const db = createPrismaClient(env.DATABASE_URL);
   const redisFactory = () => new Redis(env.REDIS_URL, { maxRetriesPerRequest: null });
@@ -13969,60 +14158,18 @@ export function startMaintenanceRole(ctx: RoleContext): Promise<RoleHandle> {
         logger.error({ err, job: name }, "maintenance job failed");
       });
     };
-
     tick();
     timers.push(setInterval(tick, ms));
   };
 
-  every(15_000, () => refreshGauges(db, ctx.metrics, new Date()), "gauges");
+  every(GAUGE_MS, () => refreshGauges(db, queue, metrics, new Date()), "gauges");
   every(REAP_MS, () => reapExpiredLeases({ db, logger, now: () => new Date() }), "reaper");
-
   every(RECONCILE_MS, () => reconcileOnce({ db, logger, queue, batchSize: 200 }), "reconciler");
-
   every(BREAKER_TICK_MS, () => breaker.tick(Date.now()), "breaker-tick");
-
-  // Metrics endpoint
-
-  const server = createServer((req, res) => {
-    if (req.url !== "/metrics") {
-      res.statusCode = 404;
-      res.end();
-      return;
-    }
-
-    void ctx.metrics.registry
-      .metrics()
-      .then((text) => {
-        res.setHeader("content-type", ctx.metrics.registry.contentType);
-        res.end(text);
-      })
-      .catch((err: unknown) => {
-        logger.error({ err }, "failed to collect metrics");
-        res.statusCode = 500;
-        res.end("Failed to collect metrics");
-      });
-  });
-
-  const metricsPort = Number(process.env.METRICS_PORT ?? 9464);
-  server.listen(metricsPort);
 
   return Promise.resolve({
     stop: async (): Promise<void> => {
-      for (const timer of timers) {
-        clearInterval(timer);
-      }
-
-      await new Promise<void>((resolve, reject) => {
-        server.close((err) => {
-          if (err) {
-            reject(err);
-            return;
-          }
-
-          resolve();
-        });
-      });
-
+      for (const timer of timers) clearInterval(timer);
       await queue.close();
       await redis.quit();
       await db.$disconnect();
@@ -14754,17 +14901,132 @@ FILE: infra/grafana/.gitkeep
 
 
 ================================================
+FILE: infra/grafana/dashboards/whk-overview.json
+================================================
+{
+  "uid": "whk-overview",
+  "title": "WHK Overview",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "time": { "from": "now-1h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Oldest due pending delivery (s)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 0, "y": 0, "w": 6, "h": 5 },
+      "targets": [{ "refId": "A", "expr": "whk_oldest_pending_age_seconds" }]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Outbox lag (s)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 6, "y": 0, "w": 6, "h": 5 },
+      "targets": [{ "refId": "A", "expr": "whk_outbox_lag_seconds" }]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Dead-letter size",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 12, "y": 0, "w": 6, "h": 5 },
+      "targets": [{ "refId": "A", "expr": "whk_dlq_size" }]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Queue depth (waiting)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 18, "y": 0, "w": 6, "h": 5 },
+      "targets": [{ "refId": "A", "expr": "sum(whk_queue_depth)" }]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Deliveries per second by outcome",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 0, "y": 5, "w": 12, "h": 8 },
+      "targets": [{ "refId": "A", "expr": "sum by (outcome) (rate(whk_deliveries_total[5m]))" }]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Attempt latency p95 by outcome",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 12, "y": 5, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, outcome) (rate(whk_attempt_latency_seconds_bucket[5m])))"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "API p95 latency by route",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 0, "y": 13, "w": 24, "h": 8 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, route) (rate(whk_http_request_duration_seconds_bucket[5m])))"
+        }
+      ]
+    }
+  ]
+}
+
+
+
+================================================
+FILE: infra/grafana/provisioning/dashboards/dashboards.yml
+================================================
+apiVersion: 1
+providers:
+  - name: whk
+    folder: WHK
+    type: file
+    disableDeletion: true
+    options:
+      path: /var/lib/grafana/dashboards
+
+
+
+================================================
+FILE: infra/grafana/provisioning/datasources/datasources.yml
+================================================
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    type: prometheus
+    uid: prometheus
+    url: http://prometheus:9090
+    isDefault: true
+
+
+
+================================================
 FILE: infra/prometheus/prometheus.yml
 ================================================
 global:
   scrape_interval: 15s
+
 rule_files:
   - /etc/prometheus/alerts/whk.rules.yml
+
 scrape_configs:
+  # The API and worker usually run on the host during development.
   - job_name: api
-    static_configs: [{ targets: ["api:3000"] }]
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:3000"]
   - job_name: worker
-    static_configs: [{ targets: ["worker:9464"] }]
+    static_configs:
+      - targets: ["host.docker.internal:9464"]
 
 
 
@@ -16748,7 +17010,6 @@ export { getContext, runWithContext, type RequestContext } from "./context";
 export { createLogger, type CreateLoggerOptions, type Logger } from "./logger";
 export { createMetrics, type Metrics } from "./metrics";
 export * from "./tracing";
-export { SpanKind } from "@opentelemetry/api";
 
 
 
@@ -16810,6 +17071,7 @@ export interface Metrics {
   registry: Registry;
   deliveriesTotal: Counter<"outcome">;
   attemptLatency: Histogram<"outcome">;
+  httpRequestDuration: Histogram<"method" | "route" | "status">;
   queueDepth: Gauge<"queue">;
   oldestPendingAgeSeconds: Gauge;
   outboxLagSeconds: Gauge;
@@ -16836,6 +17098,13 @@ export function createMetrics(): Metrics {
       buckets: [0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30],
       registers: [registry],
     }),
+    httpRequestDuration: new Histogram({
+      name: "whk_http_request_duration_seconds",
+      help: "API request latency by route template",
+      labelNames: ["method", "route", "status"] as const,
+      buckets: [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5],
+      registers: [registry],
+    }),
     queueDepth: new Gauge({
       name: "whk_queue_depth",
       help: "BullMQ waiting jobs",
@@ -16859,7 +17128,7 @@ export function createMetrics(): Metrics {
     }),
     endpointFailures: new Counter({
       name: "whk_endpoint_failures_total",
-      help: "Retryable failures per endpoint",
+      help: "Retryable failures per endpoint. Label cardinality grows with endpoint count; see the note in the commit body.",
       labelNames: ["endpoint_id"] as const,
       registers: [registry],
     }),
@@ -16871,29 +17140,36 @@ export function createMetrics(): Metrics {
 ================================================
 FILE: packages/observability/src/tracing.ts
 ================================================
-import { context, propagation, trace, type Span, type SpanKind } from "@opentelemetry/api";
+import { context, propagation, trace, type SpanKind, type Span } from "@opentelemetry/api";
 import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node";
 import { BatchSpanProcessor } from "@opentelemetry/sdk-trace-base";
 import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-http";
 import { runWithContext, getContext } from "./context";
 
+export { context, propagation, trace, SpanKind, SpanStatusCode } from "@opentelemetry/api";
+
 export interface TracingOptions {
-  serviceName: string;
-  /** Empty = no exporter; spans still exist so trace ids reach logs. */
+  /** OTLP/HTTP base URL, e.g. http://localhost:4318. Empty = spans are created but not exported. */
   otlpEndpoint?: string | undefined;
 }
 
-export function initTracing(opts: TracingOptions): NodeTracerProvider {
-  const spanProcessors = opts.otlpEndpoint
-    ? [new BatchSpanProcessor(new OTLPTraceExporter({ url: opts.otlpEndpoint }))]
+/** The OTLP/HTTP exporter does not append the signal path; a base URL must get /v1/traces. */
+export function otlpTracesUrl(base: string): string {
+  const trimmed = base.replace(/\/+$/, "");
+  return trimmed.endsWith("/v1/traces") ? trimmed : `${trimmed}/v1/traces`;
+}
+
+/**
+ * Registers the global tracer provider. Call once per process, before any work starts.
+ * Service name comes from OTEL_SERVICE_NAME, which the SDK reads from the environment.
+ */
+export function initTracing(opts: TracingOptions = {}): NodeTracerProvider {
+  const processors = opts.otlpEndpoint
+    ? [new BatchSpanProcessor(new OTLPTraceExporter({ url: otlpTracesUrl(opts.otlpEndpoint) }))]
     : [];
 
-  const provider = new NodeTracerProvider({
-    spanProcessors,
-  });
-
+  const provider = new NodeTracerProvider({ spanProcessors: processors });
   provider.register();
-
   return provider;
 }
 

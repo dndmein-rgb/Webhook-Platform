@@ -33,7 +33,7 @@ export async function createAccessTokenService(cfg: JwtKeyConfig): Promise<Acces
         .setIssuer(ISSUER)
         .setAudience(AUDIENCE)
         .setIssuedAt()
-        .setExpirationTime(ACCESS_TTL_SECONDS)
+        .setExpirationTime(`${String(ACCESS_TTL_SECONDS)}s`)
         .sign(privateKey),
 
     async verify(token) {
