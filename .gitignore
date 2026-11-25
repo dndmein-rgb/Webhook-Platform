@@ -11,3 +11,4 @@ dist
 coverage
 .turbo
 packages/db/src/generated
+.env.compose
