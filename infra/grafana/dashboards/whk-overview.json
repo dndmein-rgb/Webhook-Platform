@@ -1,0 +1,76 @@
+{
+  "uid": "whk-overview",
+  "title": "WHK Overview",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "time": { "from": "now-1h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Oldest due pending delivery (s)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 0, "y": 0, "w": 6, "h": 5 },
+      "targets": [{ "refId": "A", "expr": "whk_oldest_pending_age_seconds" }]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Outbox lag (s)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 6, "y": 0, "w": 6, "h": 5 },
+      "targets": [{ "refId": "A", "expr": "whk_outbox_lag_seconds" }]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Dead-letter size",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 12, "y": 0, "w": 6, "h": 5 },
+      "targets": [{ "refId": "A", "expr": "whk_dlq_size" }]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Queue depth (waiting)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 18, "y": 0, "w": 6, "h": 5 },
+      "targets": [{ "refId": "A", "expr": "sum(whk_queue_depth)" }]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Deliveries per second by outcome",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 0, "y": 5, "w": 12, "h": 8 },
+      "targets": [{ "refId": "A", "expr": "sum by (outcome) (rate(whk_deliveries_total[5m]))" }]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Attempt latency p95 by outcome",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 12, "y": 5, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, outcome) (rate(whk_attempt_latency_seconds_bucket[5m])))"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "API p95 latency by route",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 0, "y": 13, "w": 24, "h": 8 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, route) (rate(whk_http_request_duration_seconds_bucket[5m])))"
+        }
+      ]
+    }
+  ]
+}
