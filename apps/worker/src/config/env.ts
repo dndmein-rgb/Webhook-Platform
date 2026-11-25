@@ -6,7 +6,8 @@ const schema = z.object({
   DATABASE_URL: z.url(),
   REDIS_URL: z.url(),
   SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().positive().default(10_000),
-
+  OTEL_EXPORTER_OTLP_ENDPOINT: z.url().optional(),
+  METRICS_PORT: z.coerce.number().int().min(1).max(65535).default(9464),
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(200).default(20),
   PER_ENDPOINT_CONCURRENCY: z.coerce.number().int().min(1).max(50).default(3),
   DELIVERY_LEASE_MS: z.coerce.number().int().min(5_000).max(300_000).default(60_000),
