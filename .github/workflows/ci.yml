@@ -78,3 +78,28 @@ jobs:
       - uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  deploy:
+    needs: [lint, boundaries, typecheck, unit, integration, docker, secrets]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - name: Apply migrations
+        env:
+          DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
+        run: pnpm --filter @whk/db migrate:deploy
+      - name: Roll out images
+        # Replace with your platform's deploy command (ECS, Fly, Render, k8s).
+        # Images must be built and pushed by a prior job tagged with the commit SHA.
+        run: ./scripts/deploy.sh "${{ github.sha }}"
+        env:
+          DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+      # Rollback: re-run this workflow on the previous commit. Migrations are forward-only,
+      # so keep schema changes backward compatible for one release (add column, deploy,
+      # then drop column in a later release).
