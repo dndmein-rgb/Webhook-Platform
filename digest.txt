@@ -159,7 +159,8 @@ Directory structure:
     │               ├── processor-gating.test.ts
     │               ├── processor.test.ts
     │               ├── rate-limiter.test.ts
-    │               └── reaper.test.ts
+    │               ├── reaper.test.ts
+    │               └── replay-header.test.ts
     ├── infra/
     │   ├── alerts/
     │   │   ├── whk.rules.yml
@@ -167,6 +168,7 @@ Directory structure:
     │   ├── docker/
     │   │   └── .gitkeep
     │   ├── grafana/
+    │   │   ├── whk-overview.json
     │   │   └── .gitkeep
     │   └── prometheus/
     │       ├── prometheus.yml
@@ -11069,6 +11071,20 @@ export function createReplayRouter(service: ReplayService, guards: RequestHandle
     res.status(202).json(result);
   });
 
+  router.post("/endpoints/:endpointId/replay", async (req, res) => {
+    const { endpointId } = parse(z.object({ endpointId: z.string().min(1).max(64) }), req.params);
+    const q = parse(z.object({ from: z.iso.datetime(), to: z.iso.datetime() }), req.body);
+    const result = await service.replayRange(
+      requireProject(req).id,
+      endpointId,
+      new Date(q.from),
+      new Date(q.to),
+      requireUserId(req),
+      { ip: clientIp(req), userAgent: userAgentOf(req) },
+    );
+    res.status(202).json(result);
+  });
+
   return router;
 }
 
@@ -11095,7 +11111,7 @@ export interface ReplayResult {
   replayId: string;
   deliveryIds: string[];
 }
-
+export const MAX_RANGE_REPLAY = 5_000;
 export class ReplayService {
   constructor(
     private readonly db: DbClient,
@@ -11177,6 +11193,35 @@ export class ReplayService {
     });
 
     return { replayId, deliveryIds: created.map((c) => c.id) };
+  }
+
+  /** Replay every delivery for an endpoint created in [from, to]. Hard-capped. */
+  async replayRange(
+    projectId: string,
+    endpointId: string,
+    from: Date,
+    to: Date,
+    actorId: string,
+    meta: RequestMeta,
+  ): Promise<ReplayResult> {
+    const rows = await this.db.delivery.findMany({
+      where: {
+        endpoint: { id: endpointId, projectId },
+        status: "dead",
+        createdAt: { gte: from, lte: to },
+      },
+      select: { id: true, eventId: true, endpointId: true },
+      take: MAX_RANGE_REPLAY + 1,
+    });
+    if (rows.length > MAX_RANGE_REPLAY) {
+      throw new AppError(
+        422,
+        "replay_range_too_large",
+        `Range exceeds ${String(MAX_RANGE_REPLAY)} deliveries`,
+      );
+    }
+    if (rows.length === 0) throw new NotFoundError("No deliveries in range");
+    return this.createReplay(rows, projectId, actorId, meta);
   }
 }
 
@@ -12582,6 +12627,7 @@ interface ClaimedDelivery {
   eventId: string;
   endpointId: string;
   attemptCount: number;
+  dedupeKey: string;
 }
 
 interface LoadedEndpoint {
@@ -12744,19 +12790,14 @@ async function claim(d: ProcessorDeps, deliveryId: string): Promise<ClaimedDeliv
       event_id: string;
       endpoint_id: string;
       attempt_count: number;
+      dedupe_key: string;
     }[]
   >`
-    UPDATE deliveries
-    SET
-      status = 'in_flight',
-      locked_until = ${lockedUntil},
-      updated_at = now()
-    WHERE
-      id = ${deliveryId}
-      AND status = 'pending'
-      AND next_attempt_at <= now()
-    RETURNING id, event_id, endpoint_id, attempt_count
-  `;
+      UPDATE deliveries
+      SET status = 'in_flight', locked_until = ${lockedUntil}, updated_at = now()
+      WHERE id = ${deliveryId} AND status = 'pending' AND next_attempt_at <= now()
+      RETURNING id, event_id, endpoint_id, attempt_count, dedupe_key
+    `;
 
   const row = rows[0];
 
@@ -12769,6 +12810,7 @@ async function claim(d: ProcessorDeps, deliveryId: string): Promise<ClaimedDeliv
     eventId: row.event_id,
     endpointId: row.endpoint_id,
     attemptCount: row.attempt_count,
+    dedupeKey: row.dedupe_key,
   };
 }
 
@@ -12793,12 +12835,15 @@ async function attempt(
     decryptSecret(d.keyRing, s.ciphertext, `endpoint-secret:${endpoint.id}`),
   );
 
-  const headers = signPayload({
-    messageId: claimed.id,
-    timestampSeconds: Math.floor(d.now().getTime() / 1000),
-    body,
-    secrets,
-  });
+  const headers = {
+    ...signPayload({
+      messageId: claimed.id,
+      timestampSeconds: Math.floor(d.now().getTime() / 1000),
+      body,
+      secrets,
+    }),
+    ...(claimed.dedupeKey.includes(":replay:") ? { "x-webhook-replay": "true" } : {}),
+  };
 
   const result = await send({
     url: endpoint.url,
@@ -13743,7 +13788,6 @@ import { loadKeyRing } from "../delivery/secret-crypto";
 import { createBreaker } from "../health/circuit-breaker";
 import { createTokenBucket } from "../health/rate-limiter";
 import type { RoleContext, RoleHandle } from "./types";
-import { createMetrics } from "@whk/observability";
 
 export function startDeliveryRole(ctx: RoleContext): Promise<RoleHandle> {
   const { env, logger } = ctx;
@@ -13766,7 +13810,6 @@ export function startDeliveryRole(ctx: RoleContext): Promise<RoleHandle> {
   });
   const bucket = createTokenBucket(redis);
 
-  const metrics = createMetrics();
   const processor = createProcessor({
     db,
     logger,
@@ -13790,7 +13833,7 @@ export function startDeliveryRole(ctx: RoleContext): Promise<RoleHandle> {
         { jobId: `${deliveryId}:${tag}:${String(attemptNo)}`, delay: delayMs },
       );
     },
-    metrics,
+    metrics: ctx.metrics,
   });
 
   const worker = createDeliveryWorker(redisFactory, processor, {
@@ -13899,7 +13942,6 @@ import { createServer } from "node:http";
 import { Redis } from "ioredis";
 import { createPrismaClient } from "@whk/db";
 import { createDeliveryQueue } from "@whk/queue";
-import { createMetrics } from "@whk/observability";
 import { reapExpiredLeases } from "../maintenance/reaper";
 import { reconcileOnce } from "../maintenance/reconciler";
 import { createBreaker } from "../health/circuit-breaker";
@@ -13940,7 +13982,6 @@ export function startMaintenanceRole(ctx: RoleContext): Promise<RoleHandle> {
   every(BREAKER_TICK_MS, () => breaker.tick(Date.now()), "breaker-tick");
 
   // Metrics endpoint
-  const metrics = createMetrics();
 
   const server = createServer((req, res) => {
     if (req.url !== "/metrics") {
@@ -13949,10 +13990,10 @@ export function startMaintenanceRole(ctx: RoleContext): Promise<RoleHandle> {
       return;
     }
 
-    void metrics.registry
+    void ctx.metrics.registry
       .metrics()
       .then((text) => {
-        res.setHeader("content-type", metrics.registry.contentType);
+        res.setHeader("content-type", ctx.metrics.registry.contentType);
         res.end(text);
       })
       .catch((err: unknown) => {
@@ -14306,6 +14347,11 @@ function build(endpoint: Record<string, unknown>) {
     },
     rescheduleDelayMs: 2000,
     enqueueDelayed,
+    metrics: {
+      deliveriesTotal: { inc: vi.fn() },
+      attemptLatency: { observe: vi.fn() },
+      endpointFailures: { inc: vi.fn() },
+    } as never,
   });
 
   return { processor, db, send, enqueueDelayed };
@@ -14428,6 +14474,11 @@ describe("processor gates never consume retry budget", () => {
       },
       rescheduleDelayMs: 2000,
       enqueueDelayed,
+      metrics: {
+        deliveriesTotal: { inc: vi.fn() },
+        attemptLatency: { observe: vi.fn() },
+        endpointFailures: { inc: vi.fn() },
+      } as never,
     });
 
     await processor({ data: { deliveryId: "d1" } });
@@ -14487,8 +14538,20 @@ describe("delivery processor claim guard", () => {
       leaseMs: 60_000,
       now: () => new Date(),
       concurrency: { acquire: vi.fn() as never },
+      breaker: {
+        acquireProbe: vi.fn(() => Promise.resolve(null)),
+        record: vi.fn(() => Promise.resolve()),
+      },
+      rateLimiter: {
+        take: vi.fn(() => Promise.resolve({ allowed: true, retryAfterMs: 0 })),
+      },
       rescheduleDelayMs: 2000,
       enqueueDelayed: vi.fn(() => Promise.resolve()),
+      metrics: {
+        deliveriesTotal: { inc: vi.fn() },
+        attemptLatency: { observe: vi.fn() },
+        endpointFailures: { inc: vi.fn() },
+      } as never,
     });
 
     await processor({ data: { deliveryId: "d1" } });
@@ -14563,6 +14626,25 @@ describe("reapExpiredLeases", () => {
 
 
 ================================================
+FILE: apps/worker/test/unit/replay-header.test.ts
+================================================
+import { describe, expect, it } from "vitest";
+import { signPayload } from "@whk/domain";
+
+describe("replay marker", () => {
+  it("signature headers are present alongside the replay marker", () => {
+    const h = {
+      ...signPayload({ messageId: "d1", timestampSeconds: 1, body: "{}", secrets: ["whsec_AAAA"] }),
+      "x-webhook-replay": "true",
+    };
+    expect(h["x-webhook-replay"]).toBe("true");
+    expect(h["webhook-id"]).toBe("d1");
+  });
+});
+
+
+
+================================================
 FILE: infra/alerts/whk.rules.yml
 ================================================
 groups:
@@ -14602,6 +14684,67 @@ FILE: infra/alerts/.gitkeep
 FILE: infra/docker/.gitkeep
 ================================================
 [Empty file]
+
+
+================================================
+FILE: infra/grafana/whk-overview.json
+================================================
+{
+  "title": "Webhook Platform",
+  "uid": "whk-overview",
+  "schemaVersion": 39,
+  "time": { "from": "now-6h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Oldest pending (s)",
+      "gridPos": { "x": 0, "y": 0, "w": 6, "h": 6 },
+      "targets": [{ "expr": "whk_oldest_pending_age_seconds", "refId": "A" }]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Outbox lag (s)",
+      "gridPos": { "x": 6, "y": 0, "w": 6, "h": 6 },
+      "targets": [{ "expr": "whk_outbox_lag_seconds", "refId": "A" }]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "DLQ size",
+      "gridPos": { "x": 12, "y": 0, "w": 6, "h": 6 },
+      "targets": [{ "expr": "whk_dlq_size", "refId": "A" }]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Deliveries by outcome",
+      "gridPos": { "x": 0, "y": 6, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "sum by (outcome) (rate(whk_deliveries_total[5m]))",
+          "legendFormat": "{{outcome}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Attempt latency p95",
+      "gridPos": { "x": 12, "y": 6, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(whk_attempt_latency_seconds_bucket[5m])))",
+          "legendFormat": "p95",
+          "refId": "A"
+        }
+      ]
+    }
+  ]
+}
+
 
 
 ================================================

@@ -1,6 +1,6 @@
 import { Redis } from "ioredis";
 import { createPrismaClient } from "@whk/db";
-import { createLogger, createMetrics } from "@whk/observability";
+import { createLogger, createMetrics, initTracing } from "@whk/observability";
 import { createApp } from "./app.js";
 import { loadEnv } from "./config/env.js";
 import { ApiKeysRepository } from "./modules/api-keys/api-keys.repository.js";
@@ -28,6 +28,8 @@ import { DeliveriesRepository } from "./modules/deliveries/deliveries.repository
 async function main(): Promise<void> {
   // Fail fast: an invalid env stops startup before any connection is opened.
   const env = loadEnv(process.env);
+  // Must run before any span is created, so it sits before app wiring.
+  const tracing = initTracing({ otlpEndpoint: env.OTEL_EXPORTER_OTLP_ENDPOINT });
   const logger = createLogger({
     service: "api",
     level: env.LOG_LEVEL,
@@ -130,6 +132,7 @@ async function main(): Promise<void> {
       void (async () => {
         try {
           await redis.quit();
+          await tracing.shutdown(); // flushes buffered spans before exit
           await prisma.$disconnect();
           logger.info("shutdown complete");
           process.exit(0);

@@ -1,26 +1,33 @@
-import { context, propagation, trace, type Span, type SpanKind } from "@opentelemetry/api";
+import { context, propagation, trace, type SpanKind, type Span } from "@opentelemetry/api";
 import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node";
 import { BatchSpanProcessor } from "@opentelemetry/sdk-trace-base";
 import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-http";
 import { runWithContext, getContext } from "./context";
 
+export { context, propagation, trace, SpanKind, SpanStatusCode } from "@opentelemetry/api";
+
 export interface TracingOptions {
-  serviceName: string;
-  /** Empty = no exporter; spans still exist so trace ids reach logs. */
+  /** OTLP/HTTP base URL, e.g. http://localhost:4318. Empty = spans are created but not exported. */
   otlpEndpoint?: string | undefined;
 }
 
-export function initTracing(opts: TracingOptions): NodeTracerProvider {
-  const spanProcessors = opts.otlpEndpoint
-    ? [new BatchSpanProcessor(new OTLPTraceExporter({ url: opts.otlpEndpoint }))]
+/** The OTLP/HTTP exporter does not append the signal path; a base URL must get /v1/traces. */
+export function otlpTracesUrl(base: string): string {
+  const trimmed = base.replace(/\/+$/, "");
+  return trimmed.endsWith("/v1/traces") ? trimmed : `${trimmed}/v1/traces`;
+}
+
+/**
+ * Registers the global tracer provider. Call once per process, before any work starts.
+ * Service name comes from OTEL_SERVICE_NAME, which the SDK reads from the environment.
+ */
+export function initTracing(opts: TracingOptions = {}): NodeTracerProvider {
+  const processors = opts.otlpEndpoint
+    ? [new BatchSpanProcessor(new OTLPTraceExporter({ url: otlpTracesUrl(opts.otlpEndpoint) }))]
     : [];
 
-  const provider = new NodeTracerProvider({
-    spanProcessors,
-  });
-
+  const provider = new NodeTracerProvider({ spanProcessors: processors });
   provider.register();
-
   return provider;
 }
 

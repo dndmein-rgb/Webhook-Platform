@@ -4,6 +4,7 @@ export interface Metrics {
   registry: Registry;
   deliveriesTotal: Counter<"outcome">;
   attemptLatency: Histogram<"outcome">;
+  httpRequestDuration: Histogram<"method" | "route" | "status">;
   queueDepth: Gauge<"queue">;
   oldestPendingAgeSeconds: Gauge;
   outboxLagSeconds: Gauge;
@@ -30,6 +31,13 @@ export function createMetrics(): Metrics {
       buckets: [0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30],
       registers: [registry],
     }),
+    httpRequestDuration: new Histogram({
+      name: "whk_http_request_duration_seconds",
+      help: "API request latency by route template",
+      labelNames: ["method", "route", "status"] as const,
+      buckets: [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5],
+      registers: [registry],
+    }),
     queueDepth: new Gauge({
       name: "whk_queue_depth",
       help: "BullMQ waiting jobs",
@@ -53,7 +61,7 @@ export function createMetrics(): Metrics {
     }),
     endpointFailures: new Counter({
       name: "whk_endpoint_failures_total",
-      help: "Retryable failures per endpoint",
+      help: "Retryable failures per endpoint. Label cardinality grows with endpoint count; see the note in the commit body.",
       labelNames: ["endpoint_id"] as const,
       registers: [registry],
     }),

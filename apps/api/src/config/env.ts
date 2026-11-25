@@ -16,6 +16,7 @@ export const envSchema = z
     DATABASE_URL: z.url(),
     REDIS_URL: z.url(),
     SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().positive().default(10_000),
+    OTEL_EXPORTER_OTLP_ENDPOINT: z.url().optional(),
     JWT_KID: z.string().min(1),
     JWT_PRIVATE_KEY_PEM: z
       .string()

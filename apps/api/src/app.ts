@@ -76,7 +76,7 @@ export function createApp(d: AppDeps): Express {
   app.set("trust proxy", d.env.TRUST_PROXY_HOPS);
 
   // Request context and security middleware.
-  app.use(requestContext(d.logger));
+  app.use(requestContext(d.logger, d.metrics));
   app.use(helmet());
 
   app.use(
