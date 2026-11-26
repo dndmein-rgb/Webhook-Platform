@@ -326,7 +326,9 @@ async function attempt(
     await d.breaker.record(endpoint.id, { type: "success" });
   } else if (decision.action === "retry") {
     d.metrics.endpointFailures.inc({
-      endpoint_id: endpoint.id,
+      reason: decision.reason.startsWith("http_")
+        ? decision.reason
+        : (decision.reason.split(":")[0] ?? "other"),
     });
 
     await d.breaker.record(endpoint.id, {

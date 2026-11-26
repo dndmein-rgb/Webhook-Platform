@@ -234,5 +234,6 @@ model DeliveryAttempt {
   delivery Delivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
 
   @@unique([deliveryId, attemptNo])
+  @@index([createdAt])
   @@map("delivery_attempts")
 }

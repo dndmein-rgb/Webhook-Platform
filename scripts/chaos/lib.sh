@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+for tool in curl jq docker; do
+  command -v "$tool" >/dev/null || { echo "missing required tool: $tool" >&2; exit 1; }
+done
+: "${CHAOS_EMAIL:=chaos@test.local}"
+: "${CHAOS_PASSWORD:=chaos-password-123}"
+export CHAOS_EMAIL CHAOS_PASSWORD
+
 API=${API:-http://localhost:3000}
 RECEIVER=${RECEIVER:-http://localhost:4000}
 PSQL=(docker compose exec -T postgres psql -U webhook -d webhook -tAc)

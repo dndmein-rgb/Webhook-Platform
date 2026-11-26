@@ -1,3 +1,4 @@
+/* global __ENV, __VU, __ITER */
 import http from "k6/http";
 import { check } from "k6";
 
@@ -35,5 +36,5 @@ export default function () {
       },
     },
   );
-  check(res, { "accepted": (r) => r.status === 202 });
+  check(res, { accepted: (r) => r.status === 202 });
 }

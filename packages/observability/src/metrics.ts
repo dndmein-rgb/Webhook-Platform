@@ -9,7 +9,7 @@ export interface Metrics {
   oldestPendingAgeSeconds: Gauge;
   outboxLagSeconds: Gauge;
   dlqSize: Gauge;
-  endpointFailures: Counter<"endpoint_id">;
+  endpointFailures: Counter<"reason">;
 }
 
 export function createMetrics(): Metrics {
@@ -61,8 +61,8 @@ export function createMetrics(): Metrics {
     }),
     endpointFailures: new Counter({
       name: "whk_endpoint_failures_total",
-      help: "Retryable failures per endpoint. Label cardinality grows with endpoint count; see the note in the commit body.",
-      labelNames: ["endpoint_id"] as const,
+      help: "Retryable failures by reason class. Per-endpoint detail lives in delivery_attempts and audit_logs.",
+      labelNames: ["reason"] as const,
       registers: [registry],
     }),
   };

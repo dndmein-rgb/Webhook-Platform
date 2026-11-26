@@ -10,6 +10,7 @@ Directory structure:
     ├── turbo.json
     ├── .dependency-cruiser.cjs
     ├── .dockerignore
+    ├── .env.compose.example
     ├── .env.example
     ├── .nvmrc
     ├── .prettierignore
@@ -143,7 +144,8 @@ Directory structure:
     │       │   ├── maintenance/
     │       │   │   ├── gauge.ts
     │       │   │   ├── reaper.ts
-    │       │   │   └── reconciler.ts
+    │       │   │   ├── reconciler.ts
+    │       │   │   └── retention.ts
     │       │   └── roles/
     │       │       ├── delivery.role.ts
     │       │       ├── fanout.role.ts
@@ -160,7 +162,8 @@ Directory structure:
     │               ├── processor.test.ts
     │               ├── rate-limiter.test.ts
     │               ├── reaper.test.ts
-    │               └── replay-header.test.ts
+    │               ├── replay-header.test.ts
+    │               └── retention.test.ts
     ├── infra/
     │   ├── alerts/
     │   │   ├── whk.rules.yml
@@ -184,6 +187,7 @@ Directory structure:
     │   ├── package.json
     │   ├── tsconfig.base.json
     │   ├── db/
+    │   │   ├── Dockerfile.migrate
     │   │   ├── package.json
     │   │   ├── prisma.config.ts
     │   │   ├── tsconfig.json
@@ -266,8 +270,20 @@ Directory structure:
     │   ├── verify-boundaries.mjs
     │   ├── verify-boundaries.sh
     │   ├── chaos/
+    │   │   ├── duplicate-ingest.sh
+    │   │   ├── lib.sh
+    │   │   ├── postgres-restart.sh
+    │   │   ├── private-ip-endpoint.sh
+    │   │   ├── receiver-down.sh
+    │   │   ├── receiver-hangs.sh
+    │   │   ├── redis-flush.sh
+    │   │   ├── retry-after.sh
+    │   │   ├── worker-kill9.sh
     │   │   └── .gitkeep
     │   └── load/
+    │       ├── e2e-latency.js
+    │       ├── ingest.sh
+    │       ├── run-scaling.sh
     │       └── .gitkeep
     ├── .github/
     │   ├── actions/
@@ -364,6 +380,55 @@ services:
     ports:
       - "16686:16686" # UI
       - "4318:4318" # OTLP/HTTP ingest
+
+  migrate:
+    build:
+      context: .
+      dockerfile: packages/db/Dockerfile.migrate
+    env_file: .env.compose
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    env_file: .env.compose
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+    ports:
+      - "3000:3000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/readyz || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  worker:
+    build:
+      context: .
+      dockerfile: apps/worker/Dockerfile
+    env_file: .env.compose
+    environment:
+      NODE_ENV: production
+      METRICS_PORT: "9464"
+    deploy:
+      replicas: 1
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      mock-receiver:
+        condition: service_healthy
 
 volumes:
   whk_postgres_data:
@@ -7692,6 +7757,24 @@ FILE: .dockerignore
 
 
 ================================================
+FILE: .env.compose.example
+================================================
+DATABASE_URL=postgresql://webhook:webhook@postgres:5432/webhook
+REDIS_URL=redis://redis:6379
+LOG_LEVEL=info
+JWT_KID=compose-1
+JWT_PRIVATE_KEY_PEM=...
+JWT_PUBLIC_KEY_PEM=...
+CORS_ORIGINS=
+TRUST_PROXY_HOPS=0
+SECRET_ENCRYPTION_KEYS=1:<base64-32-bytes>
+SECRET_ENCRYPTION_ACTIVE_KEY_ID=1
+ENDPOINT_ALLOW_HTTP=true
+ENDPOINT_ALLOW_PRIVATE_NETWORKS=true
+WORKER_ROLE=all
+
+
+================================================
 FILE: .env.example
 ================================================
 NODE_ENV=development
@@ -12656,6 +12739,9 @@ const schema = z.object({
     .transform((v) => v === "true"),
   SECRET_ENCRYPTION_KEYS: z.string().min(1),
   SECRET_ENCRYPTION_ACTIVE_KEY_ID: z.coerce.number().int().positive(),
+  RETENTION_ATTEMPT_DAYS: z.coerce.number().int().min(1).max(3650).default(30),
+  RETENTION_OUTBOX_DAYS: z.coerce.number().int().min(1).max(3650).default(7),
+  RETENTION_BATCH_SIZE: z.coerce.number().int().min(100).max(10_000).default(1000),
 });
 
 export type WorkerEnv = z.infer<typeof schema>;
@@ -13968,6 +14054,71 @@ export async function reconcileOnce(d: ReconcilerDeps): Promise<number> {
 
 
 ================================================
+FILE: apps/worker/src/maintenance/retention.ts
+================================================
+import type { DbClient } from "@whk/db";
+import type { Logger } from "@whk/observability";
+
+export interface RetentionDeps {
+  db: DbClient;
+  logger: Logger;
+  now: () => Date;
+  attemptDays: number;
+  outboxDays: number;
+  batchSize: number;
+}
+
+/**
+ * Deletes in bounded batches. Each statement is its own short transaction,
+ * so no single run holds row locks for long. Loops until a batch is smaller
+ * than the batch size, then returns.
+ */
+export async function pruneOnce(d: RetentionDeps): Promise<{ attempts: number; outbox: number }> {
+  const msDay = 86_400_000;
+  const attemptCutoff = new Date(d.now().getTime() - d.attemptDays * msDay);
+  const outboxCutoff = new Date(d.now().getTime() - d.outboxDays * msDay);
+
+  let attempts = 0;
+  for (;;) {
+    const n = await d.db.$executeRaw`
+      DELETE FROM delivery_attempts
+      WHERE id IN (
+        SELECT da.id
+        FROM delivery_attempts da
+        JOIN deliveries dl ON dl.id = da.delivery_id
+        WHERE dl.status IN ('succeeded', 'dead')
+          AND da.created_at < ${attemptCutoff}
+        LIMIT ${d.batchSize}
+      )
+    `;
+    attempts += n;
+    if (n < d.batchSize) break;
+  }
+
+  let outbox = 0;
+  for (;;) {
+    const n = await d.db.$executeRaw`
+      DELETE FROM outbox_messages
+      WHERE id IN (
+        SELECT id FROM outbox_messages
+        WHERE status = 'published'
+          AND published_at < ${outboxCutoff}
+        LIMIT ${d.batchSize}
+      )
+    `;
+    outbox += n;
+    if (n < d.batchSize) break;
+  }
+
+  if (attempts + outbox > 0) {
+    d.logger.info({ attempts, outbox }, "retention pruned rows");
+  }
+  return { attempts, outbox };
+}
+
+
+
+================================================
 FILE: apps/worker/src/roles/delivery.role.ts
 ================================================
 import { Redis } from "ioredis";
@@ -14139,11 +14290,13 @@ import { reconcileOnce } from "../maintenance/reconciler";
 import { refreshGauges } from "../maintenance/gauge";
 import { createBreaker } from "../health/circuit-breaker";
 import type { RoleContext, RoleHandle } from "./types";
+import { pruneOnce } from "../maintenance/retention";
 
 const GAUGE_MS = 15_000;
 const REAP_MS = 30_000;
 const RECONCILE_MS = 15_000;
 const BREAKER_TICK_MS = 15_000;
+const RETENTION_MS = 60 * 60_000; // hourly
 
 export function startMaintenanceRole(ctx: RoleContext): Promise<RoleHandle> {
   const { env, logger, metrics } = ctx;
@@ -14170,6 +14323,19 @@ export function startMaintenanceRole(ctx: RoleContext): Promise<RoleHandle> {
   every(REAP_MS, () => reapExpiredLeases({ db, logger, now: () => new Date() }), "reaper");
   every(RECONCILE_MS, () => reconcileOnce({ db, logger, queue, batchSize: 200 }), "reconciler");
   every(BREAKER_TICK_MS, () => breaker.tick(Date.now()), "breaker-tick");
+  every(
+    RETENTION_MS,
+    () =>
+      pruneOnce({
+        db,
+        logger,
+        now: () => new Date(),
+        attemptDays: env.RETENTION_ATTEMPT_DAYS,
+        outboxDays: env.RETENTION_OUTBOX_DAYS,
+        batchSize: env.RETENTION_BATCH_SIZE,
+      }),
+    "retention",
+  );
 
   return Promise.resolve({
     stop: async (): Promise<void> => {
@@ -14796,6 +14962,50 @@ describe("replay marker", () => {
 
 
 ================================================
+FILE: apps/worker/test/unit/retention.test.ts
+================================================
+import { describe, expect, it, vi } from "vitest";
+import { pruneOnce } from "../../src/maintenance/retention";
+
+describe("pruneOnce", () => {
+  it("stops looping when a batch is smaller than the batch size", async () => {
+    const exec = vi.fn().mockResolvedValueOnce(3).mockResolvedValueOnce(0);
+    const db = { $executeRaw: exec };
+    const r = await pruneOnce({
+      db: db as never,
+      logger: { info: vi.fn() } as never,
+      now: () => new Date("2026-01-01"),
+      attemptDays: 30,
+      outboxDays: 7,
+      batchSize: 1000,
+    });
+    expect(r).toEqual({ attempts: 3, outbox: 0 });
+    expect(exec).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps looping while batches are full", async () => {
+    const exec = vi
+      .fn()
+      .mockResolvedValueOnce(2)
+      .mockResolvedValueOnce(2)
+      .mockResolvedValueOnce(1)
+      .mockResolvedValueOnce(0);
+    const db = { $executeRaw: exec };
+    const r = await pruneOnce({
+      db: db as never,
+      logger: { info: vi.fn() } as never,
+      now: () => new Date("2026-01-01"),
+      attemptDays: 30,
+      outboxDays: 7,
+      batchSize: 2,
+    });
+    expect(r.attempts).toBe(5);
+  });
+});
+
+
+
+================================================
 FILE: infra/alerts/whk.rules.yml
 ================================================
 groups:
@@ -15079,6 +15289,20 @@ FILE: packages/tsconfig.base.json
   }
 }
 
+
+
+================================================
+FILE: packages/db/Dockerfile.migrate
+================================================
+FROM node:22-alpine
+ENV HUSKY=0
+RUN corepack enable
+WORKDIR /repo
+COPY . .
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
+    pnpm install --frozen-lockfile
+WORKDIR /repo/packages/db
+CMD ["pnpm", "exec", "prisma", "migrate", "deploy"]
 
 
 ================================================
@@ -17829,9 +18053,356 @@ echo "OK: deliberate layering violation was rejected"
 
 
 ================================================
+FILE: scripts/chaos/duplicate-ingest.sh
+================================================
+#!/usr/bin/env bash
+# Ten concurrent requests with one idempotency key must create exactly one event.
+source "$(dirname "$0")/lib.sh"
+
+read -r PROJECT KEY _ < <(bootstrap); export PROJECT
+for i in $(seq 1 10); do send_event "$KEY" "same-key" >/dev/null 2>&1 & done; wait
+
+count=$(${PSQL[*]} "SELECT count(*) FROM events WHERE project_id='$PROJECT' AND idempotency_key='same-key'")
+[ "$count" = "1" ] || fail "expected 1 event, got $count"
+log "ok: exactly one event for one idempotency key"
+
+
+================================================
+FILE: scripts/chaos/lib.sh
+================================================
+#!/usr/bin/env bash
+set -euo pipefail
+
+API=${API:-http://localhost:3000}
+RECEIVER=${RECEIVER:-http://localhost:4000}
+PSQL=(docker compose exec -T postgres psql -U webhook -d webhook -tAc)
+
+log()  { printf '[chaos] %s\n' "$*"; }
+fail() { printf '[chaos] FAIL: %s\n' "$*" >&2; exit 1; }
+
+# Asserts no delivery is stuck: pending past due by more than the grace window,
+# or in_flight past its lease. Grace is generous so slow CI doesn't flake.
+assert_no_stuck_rows() {
+  local stuck
+  stuck=$("${PSQL[@]}" "
+    SELECT count(*) FROM deliveries
+    WHERE (status = 'pending' AND next_attempt_at < now() - interval '2 minutes')
+       OR (status = 'in_flight' AND locked_until < now() - interval '2 minutes');
+  ")
+  [ "$stuck" = "0" ] || fail "$stuck deliveries stuck"
+  log "no stuck deliveries"
+}
+
+wait_for() {
+  local desc=$1 cmd=$2 timeout=${3:-120} waited=0
+  until eval "$cmd" >/dev/null 2>&1; do
+    waited=$((waited + 2))
+    [ "$waited" -ge "$timeout" ] && fail "timed out waiting for: $desc"
+    sleep 2
+  done
+  log "ok: $desc"
+}
+
+set_receiver_mode() {
+  curl -fsS -X POST "$RECEIVER/__mode" -H 'content-type: application/json' \
+    -d "{\"mode\":\"$1\"}" >/dev/null
+}
+
+# Creates a project, key, and endpoint pointing at the mock receiver.
+# Prints the API key on stdout. Expects a registered user in $CHAOS_EMAIL/$CHAOS_PASSWORD.
+bootstrap() {
+  local access project key
+  access=$(curl -fsS -X POST "$API/v1/auth/login" -H 'content-type: application/json' \
+    -d "{\"email\":\"$CHAOS_EMAIL\",\"password\":\"$CHAOS_PASSWORD\"}" | jq -r .accessToken)
+  project=$(curl -fsS -X POST "$API/v1/projects" -H "authorization: Bearer $access" \
+    -H 'content-type: application/json' -d '{"name":"chaos"}' | jq -r .id)
+  key=$(curl -fsS -X POST "$API/v1/projects/$project/api-keys" \
+    -H "authorization: Bearer $access" -H 'content-type: application/json' \
+    -d '{"name":"chaos","scopes":["events:write","endpoints:write"]}' | jq -r .key)
+  curl -fsS -X POST "$API/v1/projects/$project/endpoints" \
+    -H "authorization: Bearer $access" -H 'content-type: application/json' \
+    -d '{"url":"http://mock-receiver:4000/hook","eventTypes":["*"],"timeoutMs":2000}' >/dev/null
+  echo "$project $key $access"
+}
+
+send_event() {
+  local key=$1 idem=$2
+  curl -fsS -X POST "$API/v1/projects/${PROJECT:?}/events" \
+    -H "authorization: Bearer $key" -H "idempotency-key: $idem" \
+    -H 'content-type: application/json' \
+    -d "{\"type\":\"order.created\",\"payload\":{\"n\":\"$idem\"}}"
+}
+
+
+================================================
+FILE: scripts/chaos/postgres-restart.sh
+================================================
+#!/usr/bin/env bash
+# Restart Postgres while traffic flows. Clients must reconnect and no outbox row may be lost.
+source "$(dirname "$0")/lib.sh"
+
+read -r PROJECT KEY _ < <(bootstrap); export PROJECT
+for i in $(seq 1 30); do send_event "$KEY" "pg-$i" >/dev/null 2>&1 || true; done &
+sleep 3
+docker compose restart postgres
+wait; # ingest errors during the restart are expected; we check the outcome, not the requests
+
+wait_for "postgres ready" "docker compose exec -T postgres pg_isready -U webhook"
+wait_for "outbox drained" \
+  "[ \$(${PSQL[*]} \"SELECT count(*) FROM outbox_messages WHERE status='pending'\") = 0 ]" 180
+assert_no_stuck_rows
+
+
+================================================
+FILE: scripts/chaos/private-ip-endpoint.sh
+================================================
+#!/usr/bin/env bash
+# An endpoint that resolves to a private address must be rejected at creation.
+# Creating it under dev-permissive flags would hide the protection, so this runs only
+# against the strict (production) config.
+source "$(dirname "$0")/lib.sh"
+
+read -r PROJECT KEY ACCESS < <(bootstrap)
+status=$(curl -s -o /tmp/resp.json -w '%{http_code}' -X POST \
+  "$API/v1/projects/$PROJECT/endpoints" \
+  -H "authorization: Bearer $ACCESS" -H 'content-type: application/json' \
+  -d '{"url":"https://169.254.169.254/latest/meta-data","eventTypes":["*"]}')
+[ "$status" = "422" ] || fail "expected 422 for metadata address, got $status"
+log "ok: metadata address rejected"
+
+
+================================================
+FILE: scripts/chaos/receiver-down.sh
+================================================
+#!/usr/bin/env bash
+# Receiver is unreachable; deliveries must retry and then succeed once it returns.
+source "$(dirname "$0")/lib.sh"
+
+read -r PROJECT KEY _ < <(bootstrap); export PROJECT
+docker compose stop mock-receiver
+for i in 1 2 3; do send_event "$KEY" "down-$i" >/dev/null; done
+sleep 20
+docker compose start mock-receiver
+wait_for "receiver healthy" "curl -fsS $RECEIVER/livez"
+
+wait_for "all deliveries succeeded" \
+  "[ \$(${PSQL[*]} \"SELECT count(*) FROM deliveries d JOIN events e ON e.id=d.event_id WHERE e.project_id='$PROJECT' AND d.status<>'succeeded'\") = 0 ]" 300
+assert_no_stuck_rows
+
+
+================================================
+FILE: scripts/chaos/receiver-hangs.sh
+================================================
+#!/usr/bin/env bash
+# Receiver accepts connections but never responds. Timeouts must classify as retryable,
+# and the per-endpoint concurrency cap must keep other work moving.
+source "$(dirname "$0")/lib.sh"
+
+read -r PROJECT KEY _ < <(bootstrap); export PROJECT
+set_receiver_mode hang
+for i in 1 2 3; do send_event "$KEY" "hang-$i" >/dev/null; done
+sleep 30
+assert_no_stuck_rows
+
+set_receiver_mode 200
+wait_for "backlog drains after recovery" \
+  "[ \$(${PSQL[*]} \"SELECT count(*) FROM deliveries WHERE status IN ('pending','in_flight')\") = 0 ]" 300
+
+
+================================================
+FILE: scripts/chaos/redis-flush.sh
+================================================
+#!/usr/bin/env bash
+# Wipe Redis entirely: queue state, rate limit buckets, concurrency slots, lockouts.
+# The reconciler must rebuild the queue from Postgres.
+source "$(dirname "$0")/lib.sh"
+
+read -r PROJECT KEY _ < <(bootstrap); export PROJECT
+for i in $(seq 1 20); do send_event "$KEY" "flush-$i" >/dev/null; done
+
+docker compose exec -T redis redis-cli FLUSHALL
+wait_for "all deliveries terminal after redis loss" \
+  "[ \$(${PSQL[*]} \"SELECT count(*) FROM deliveries WHERE status IN ('pending','in_flight')\") = 0 ]" 300
+assert_no_stuck_rows
+
+
+================================================
+FILE: scripts/chaos/retry-after.sh
+================================================
+#!/usr/bin/env bash
+# Receiver returns 429 with Retry-After. The retry must not fire before the advertised delay.
+source "$(dirname "$0")/lib.sh"
+
+read -r PROJECT KEY _ < <(bootstrap); export PROJECT
+set_receiver_mode 429
+send_event "$KEY" "ra-1" >/dev/null
+sleep 3
+early=$(${PSQL[*]} "SELECT count(*) FROM delivery_attempts da JOIN deliveries d ON d.id=da.delivery_id JOIN events e ON e.id=d.event_id WHERE e.idempotency_key='ra-1' AND da.created_at > now() - interval '3 seconds'")
+log "attempts in first 3s: $early (expect 1; Retry-After is 5s)"
+[ "$early" -le 1 ] || fail "retried before Retry-After elapsed"
+
+set_receiver_mode 200
+wait_for "delivered after 429" \
+  "[ \$(${PSQL[*]} \"SELECT count(*) FROM deliveries d JOIN events e ON e.id=d.event_id WHERE e.idempotency_key='ra-1' AND d.status='succeeded'\") = 1 ]" 120
+
+
+================================================
+FILE: scripts/chaos/worker-kill9.sh
+================================================
+#!/usr/bin/env bash
+# SIGKILL a worker mid-batch. The reaper must release leased rows and the reconciler
+# must re-enqueue them. Nothing may be lost or stuck.
+source "$(dirname "$0")/lib.sh"
+
+read -r PROJECT KEY _ < <(bootstrap); export PROJECT
+for i in $(seq 1 50); do send_event "$KEY" "kill-$i" >/dev/null & done; wait
+
+docker compose kill -s SIGKILL worker
+sleep 5
+docker compose up -d worker
+
+wait_for "all deliveries terminal" \
+  "[ \$(${PSQL[*]} \"SELECT count(*) FROM deliveries WHERE status IN ('pending','in_flight')\") = 0 ]" 300
+assert_no_stuck_rows
+
+
+================================================
 FILE: scripts/chaos/.gitkeep
 ================================================
 [Empty file]
+
+
+================================================
+FILE: scripts/load/e2e-latency.js
+================================================
+/* global __ENV, __ITER */
+import http from "k6/http";
+import { sleep } from "k6";
+import { Trend } from "k6/metrics";
+
+const API = __ENV.API || "http://localhost:3000";
+const KEY = __ENV.API_KEY;
+const PROJECT = __ENV.PROJECT;
+const ACCESS = __ENV.ACCESS_TOKEN; // user JWT for reading deliveries
+const e2e = new Trend("e2e_delivery_seconds", true);
+
+export const options = { vus: 1, iterations: 100 };
+
+export default function () {
+  const idem = `e2e-${__ITER}-${Date.now()}`;
+  const t0 = Date.now();
+  const ingest = http.post(
+    `${API}/v1/projects/${PROJECT}/events`,
+    JSON.stringify({ type: "order.created", payload: { id: idem } }),
+    {
+      headers: {
+        authorization: `Bearer ${KEY}`,
+        "content-type": "application/json",
+        "idempotency-key": idem,
+      },
+    },
+  );
+  const eventId = ingest.json("id");
+
+  for (let i = 0; i < 300; i++) {
+    const r = http.get(`${API}/v1/projects/${PROJECT}/deliveries?eventId=${eventId}`, {
+      headers: { authorization: `Bearer ${ACCESS}` },
+    });
+    const rows = r.json("data") || [];
+    if (rows.length > 0 && rows.every((d) => d.status === "succeeded")) {
+      e2e.add((Date.now() - t0) / 1000);
+      return;
+    }
+    sleep(0.2);
+  }
+}
+
+
+
+================================================
+FILE: scripts/load/ingest.sh
+================================================
+import http from "k6/http";
+import { check } from "k6";
+
+const API = __ENV.API || "http://localhost:3000";
+const KEY = __ENV.API_KEY; // whk_live_... with events:write
+const PROJECT = __ENV.PROJECT;
+
+export const options = {
+  scenarios: {
+    ingest: {
+      executor: "constant-arrival-rate",
+      rate: Number(__ENV.RATE || 200),
+      timeUnit: "1s",
+      duration: __ENV.DURATION || "60s",
+      preAllocatedVUs: 100,
+      maxVUs: 400,
+    },
+  },
+  thresholds: {
+    http_req_failed: ["rate<0.01"],
+    http_req_duration: ["p(95)<250"],
+  },
+};
+
+export default function () {
+  const idem = `k6-${__VU}-${__ITER}-${Date.now()}`;
+  const res = http.post(
+    `${API}/v1/projects/${PROJECT}/events`,
+    JSON.stringify({ type: "order.created", payload: { id: idem } }),
+    {
+      headers: {
+        authorization: `Bearer ${KEY}`,
+        "content-type": "application/json",
+        "idempotency-key": idem,
+      },
+    },
+  );
+  check(res, { "accepted": (r) => r.status === 202 });
+}
+
+
+================================================
+FILE: scripts/load/run-scaling.sh
+================================================
+#!/usr/bin/env bash
+set -euo pipefail
+N=${N:-4}
+OUT=docs/load-results.md
+mkdir -p docs
+
+run_at() {
+  local workers=$1
+  docker compose up -d --scale worker="$workers" worker
+  sleep 10
+  k6 run --summary-export "/tmp/k6-w${workers}.json" \
+    -e API_KEY="$API_KEY" -e PROJECT="$PROJECT" \
+    scripts/load/ingest.js
+  docker compose exec -T postgres psql -U webhook -d webhook -tAc \
+    "SELECT count(*) FROM deliveries WHERE status='succeeded'" \
+    > "/tmp/delivered-w${workers}.txt"
+}
+
+{
+  echo "# Load results"
+  echo
+  echo "Generated $(date -u +%FT%TZ) on $(uname -srm). Compose stack, mock-receiver in 200 mode."
+  echo
+} > "$OUT"
+
+for w in 1 "$N"; do
+  run_at "$w"
+  {
+    echo "## $w worker(s)"
+    echo
+    echo '```'
+    jq '{rps: .metrics.http_reqs.values.rate, p95_ms: .metrics.http_req_duration.values["p(95)"], failed: .metrics.http_req_failed.values.rate}' "/tmp/k6-w${w}.json"
+    echo "delivered: $(cat /tmp/delivered-w${w}.txt)"
+    echo '```'
+    echo
+  } >> "$OUT"
+done
 
 
 ================================================
@@ -17943,6 +18514,31 @@ jobs:
       - uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  deploy:
+    needs: [lint, boundaries, typecheck, unit, integration, docker, secrets]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - name: Apply migrations
+        env:
+          DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
+        run: pnpm --filter @whk/db migrate:deploy
+      - name: Roll out images
+        # Replace with your platform's deploy command (ECS, Fly, Render, k8s).
+        # Images must be built and pushed by a prior job tagged with the commit SHA.
+        run: ./scripts/deploy.sh "${{ github.sha }}"
+        env:
+          DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+      # Rollback: re-run this workflow on the previous commit. Migrations are forward-only,
+      # so keep schema changes backward compatible for one release (add column, deploy,
+      # then drop column in a later release).
 
 
 

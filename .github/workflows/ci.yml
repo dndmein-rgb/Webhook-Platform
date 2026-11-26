@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
       - run: pnpm deps:check
-      # Proves the rule can fail: injects a deliberate violation and expects rejection.
+      # Proves the rule can fail by injecting a deliberate violation.
       - run: pnpm deps:verify
 
   typecheck:
@@ -42,7 +42,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
-      # packages/domain enforces its 95% coverage threshold inside this step
+      # packages/domain enforces its 95% coverage threshold.
       - run: pnpm test
 
   integration:
@@ -50,7 +50,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
-      # Testcontainers starts real Postgres/Redis (Docker is preinstalled on the runner)
+      # Testcontainers starts real Postgres and Redis.
       - run: pnpm test:integration
 
   audit:
@@ -65,9 +65,26 @@ jobs:
     strategy:
       matrix:
         app: [api, worker, mock-receiver]
+
     steps:
       - uses: actions/checkout@v4
-      - run: docker build -f apps/${{ matrix.app }}/Dockerfile -t whk-${{ matrix.app }}:ci .
+
+      - name: Build Docker image
+        run: |
+          docker build \
+            -f apps/${{ matrix.app }}/Dockerfile \
+            -t whk-${{ matrix.app }}:ci .
+
+      - name: Assert non-root
+        run: |
+          user=$(docker inspect --format '{{.Config.User}}' whk-${{ matrix.app }}:ci)
+
+          if [ -z "$user" ] || [ "$user" = "root" ] || [ "$user" = "0" ]; then
+            echo "Image runs as root or has no explicit non-root user configured"
+            exit 1
+          fi
+
+          echo "Image runs as non-root user: $user"
 
   secrets:
     runs-on: ubuntu-latest
@@ -75,31 +92,52 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
       - uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   deploy:
-    needs: [lint, boundaries, typecheck, unit, integration, docker, secrets]
+    needs:
+      - lint
+      - boundaries
+      - typecheck
+      - unit
+      - integration
+      - audit
+      - docker
+      - secrets
+
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+
     runs-on: ubuntu-latest
+
     environment: production
+
     permissions:
       contents: read
       id-token: write
+
     steps:
       - uses: actions/checkout@v4
+
       - uses: ./.github/actions/setup
+
       - name: Apply migrations
         env:
           DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
         run: pnpm --filter @whk/db migrate:deploy
+
       - name: Roll out images
         # Replace with your platform's deploy command (ECS, Fly, Render, k8s).
         # Images must be built and pushed by a prior job tagged with the commit SHA.
         run: ./scripts/deploy.sh "${{ github.sha }}"
         env:
           DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
-      # Rollback: re-run this workflow on the previous commit. Migrations are forward-only,
-      # so keep schema changes backward compatible for one release (add column, deploy,
-      # then drop column in a later release).
+
+      # Rollback:
+      # Re-run this workflow on the previous commit.
+      # Migrations are forward-only, so keep schema changes backward compatible:
+      # 1. Add the new column.
+      # 2. Deploy application code.
+      # 3. Remove the old column in a later release.

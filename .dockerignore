@@ -4,3 +4,10 @@
 **/.turbo
 .git
 .env
+
+.git
+.github
+docs
+scripts/load
+scripts/chaos
+*.md
