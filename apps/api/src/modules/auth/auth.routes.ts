@@ -19,6 +19,7 @@ export function createAuthRouter(o: AuthRouterOptions): Router {
     next();
   });
 
+  router.get("/me", o.authenticate, o.controller.me);
   router.post("/register", o.limits.register, o.controller.register);
 
   router.post("/login", o.limits.login, o.controller.login);

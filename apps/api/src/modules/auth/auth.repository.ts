@@ -52,6 +52,10 @@ export class AuthRepository {
     });
   }
 
+  findUserById(id: string): Promise<User | null> {
+    return this.db.user.findUnique({ where: { id } });
+  }
+
   async revokeFamily(familyId: string): Promise<number> {
     const { count } = await this.db.refreshToken.updateMany({
       where: { familyId, revokedAt: null },

@@ -46,7 +46,10 @@ export function createAuthController(o: AuthControllerOptions) {
       });
       res.json({ accessToken: r.accessToken, user: r.user });
     },
-
+    me: async (req: Request, res: Response) => {
+      const user = await o.service.me(requireUserId(req));
+      res.json(user);
+    },
     refresh: async (req: Request, res: Response) => {
       const raw = readCookie(req);
       if (!raw) {

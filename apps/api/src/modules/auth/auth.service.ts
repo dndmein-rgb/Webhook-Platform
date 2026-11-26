@@ -86,6 +86,12 @@ export class AuthService {
     };
   }
 
+  async me(userId: string) {
+    const user = await this.d.repo.findUserById(userId);
+    if (!user) throw new AppError(401, "unauthorized", "Authentication required");
+    return { id: user.id, email: user.email };
+  }
+
   async refresh(rawToken: string, meta: RequestMeta) {
     const existing = await this.d.repo.findRefreshTokenByHash(hashToken(rawToken));
     if (!existing || existing.revokedAt || existing.expiresAt <= new Date())
