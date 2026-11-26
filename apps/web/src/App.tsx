@@ -8,6 +8,7 @@ import RegisterPage from "./pages/RegisterPage";
 import ProjectsPage from "./pages/ProjectsPage";
 import ProjectLayout from "./pages/ProjectLayout";
 import ProjectOverview from "./pages/ProjectOverview";
+import EndpointsPage from "./pages/EndpointsPage.js";
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
@@ -30,7 +31,7 @@ export default function App() {
                 <Route path="/projects" element={<ProjectsPage />} />
                 <Route path="/projects/:projectId" element={<ProjectLayout />}>
                   <Route index element={<ProjectOverview />} />
-                  <Route path="endpoints" element={<ComingSoon name="Endpoints" />} />
+                  <Route path="endpoints" element={<EndpointsPage />} />
                   <Route path="api-keys" element={<ComingSoon name="API keys" />} />
                   <Route path="events" element={<ComingSoon name="Events" />} />
                   <Route path="deliveries" element={<ComingSoon name="Deliveries" />} />
