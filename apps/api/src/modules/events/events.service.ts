@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { hashPayload } from "@whk/domain";
 import type { Event, Prisma } from "@whk/db";
 import type { PostgresOutboxBus } from "@whk/event-bus";
@@ -8,6 +9,10 @@ import type { AuditService } from "../audit/audit.service.js";
 import type { EventsRepository } from "./events.repository.js";
 
 export const MAX_PAYLOAD_BYTES = 256 * 1024;
+export const TEST_EVENT_TYPE = "test.ping";
+
+/** Counts active endpoints in a project that would receive this event type. */
+export type SubscriberCounter = (projectId: string, eventType: string) => Promise<number>;
 
 export interface IngestResult {
   event: Event;
@@ -15,7 +20,7 @@ export interface IngestResult {
 }
 
 export interface IngestActor {
-  /** Set for test events sent from the dashboard. */
+  /** Set for events sent from the dashboard. */
   actorId: string;
 }
 
@@ -24,7 +29,34 @@ export class EventsService {
     private readonly repo: EventsRepository,
     private readonly bus: PostgresOutboxBus,
     private readonly audit: AuditService,
+    private readonly countSubscribers: SubscriberCounter,
   ) {}
+
+  /**
+   * Sends a test.ping through the real pipeline. Refuses when no active endpoint
+   * subscribes to it, so the user never sees "success" with nothing delivered.
+   */
+  async sendTest(projectId: string, actorId: string): Promise<IngestResult> {
+    const subscribers = await this.countSubscribers(projectId, TEST_EVENT_TYPE);
+    if (subscribers === 0) {
+      throw new AppError(
+        422,
+        "no_endpoints",
+        "No active endpoint receives test.ping. Add an endpoint with event type * or test.*, then try again.",
+      );
+    }
+
+    return this.ingest(
+      projectId,
+      null,
+      {
+        type: TEST_EVENT_TYPE,
+        payload: { message: "Hello from the webhook platform", sentAt: new Date().toISOString() },
+      },
+      `test-${actorId}-${randomUUID()}`,
+      { actorId },
+    );
+  }
 
   async ingest(
     projectId: string,

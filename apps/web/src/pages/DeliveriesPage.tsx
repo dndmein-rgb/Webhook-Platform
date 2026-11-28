@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { ApiError } from "../api/client";
 import type { DeliveryFilters } from "../api/deliveries";
 import type { Delivery, DeliveryStatus } from "../api/types";
@@ -38,6 +38,7 @@ export default function DeliveriesPage() {
     }),
     [status, eventId, endpointId],
   );
+    const filtersActive = status !== "" || eventId.trim() !== "" || endpointId.trim() !== "";
 
   const { data, isLoading, error, hasNextPage, fetchNextPage, isFetchingNextPage, refetch } =
     useDeliveries(projectId, filters);
@@ -127,7 +128,33 @@ export default function DeliveriesPage() {
       ) : rows.length === 0 ? (
         <EmptyState
           title="No deliveries match"
-          body="Send an event to an endpoint to see deliveries here, or clear the filters."
+          body={
+            filtersActive
+              ? "Clear the filters to see every delivery."
+              : "A delivery is created each time an event matches an endpoint. Send a test event to see one."
+          }
+          action={
+            filtersActive ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setStatus("");
+                  setEventId("");
+                  setEndpointId("");
+                }}
+                className="rounded-md border border-border px-3 py-2 text-sm hover:bg-border/40"
+              >
+                Clear filters
+              </button>
+            ) : (
+              <Link
+                to={`/projects/${projectId}/connect`}
+                className="rounded-md bg-accent px-3 py-2 text-sm font-medium text-white hover:bg-accent/90"
+              >
+                Send a test event
+              </Link>
+            )
+          }
         />
       ) : (
         <>

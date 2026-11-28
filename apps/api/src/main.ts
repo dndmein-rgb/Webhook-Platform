@@ -24,6 +24,7 @@ import { EventsRepository } from "./modules/events/events.repository.js";
 import { ReplayService } from "./modules/replay/replay.service.js";
 import { DeliveriesService } from "./modules/deliveries/deliveries.service.js";
 import { DeliveriesRepository } from "./modules/deliveries/deliveries.repository.js";
+import { endpointWantsEvent } from "@whk/domain";
 
 async function main(): Promise<void> {
   // Fail fast: an invalid env stops startup before any connection is opened.
@@ -84,7 +85,18 @@ async function main(): Promise<void> {
 
   const apiKeys = new ApiKeysService(new ApiKeysRepository(prisma), audit, redis, logger);
 
-  const events = new EventsService(new EventsRepository(prisma), new PostgresOutboxBus(), audit);
+  const events = new EventsService(
+    new EventsRepository(prisma),
+    new PostgresOutboxBus(),
+    audit,
+    async (projectId, eventType) => {
+      const rows = await prisma.endpoint.findMany({
+        where: { projectId, status: "active" },
+        select: { eventTypes: true },
+      });
+      return rows.filter((r) => endpointWantsEvent(r.eventTypes, eventType)).length;
+    },
+  );
   const replay = new ReplayService(prisma, audit);
 
   const deliveries = new DeliveriesService(new DeliveriesRepository(prisma));
