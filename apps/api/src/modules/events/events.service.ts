@@ -19,9 +19,12 @@ export interface IngestResult {
   replayed: boolean;
 }
 
-export interface IngestActor {
-  /** Set for events sent from the dashboard. */
-  actorId: string;
+export interface ListEventsInput {
+  cursor?: string | undefined;
+  limit: number;
+  type?: string | undefined;
+  from?: Date | undefined;
+  to?: Date | undefined;
 }
 
 export class EventsService {
@@ -54,7 +57,7 @@ export class EventsService {
         payload: { message: "Hello from the webhook platform", sentAt: new Date().toISOString() },
       },
       `test-${actorId}-${randomUUID()}`,
-      { actorId },
+      actorId,
     );
   }
 
@@ -63,7 +66,7 @@ export class EventsService {
     apiKeyId: string | null,
     input: { type: string; payload: unknown },
     idempotencyKey: string,
-    actor?: IngestActor,
+    actorId?: string,
   ): Promise<IngestResult> {
     const serialized = JSON.stringify(input.payload);
     if (Buffer.byteLength(serialized, "utf8") > MAX_PAYLOAD_BYTES) {
@@ -90,10 +93,10 @@ export class EventsService {
 
     if (created) {
       await this.audit.record({
-        actorType: actor ? "user" : "api_key",
-        actorId: actor?.actorId ?? apiKeyId ?? undefined,
+        actorType: actorId ? "user" : "api_key",
+        actorId: actorId ?? apiKeyId ?? undefined,
         projectId,
-        action: actor ? "event.test" : "event.ingest",
+        action: actorId ? "event.test" : "event.ingest",
         resource: "event",
         resourceId: created.id,
       });
@@ -116,15 +119,16 @@ export class EventsService {
     return { event: existing, replayed: true };
   }
 
-  async list(projectId: string, cursorRaw: string | undefined, limit: number) {
-    const c = decodeCursor(cursorRaw);
+  async list(projectId: string, q: ListEventsInput) {
+    const c = decodeCursor(q.cursor);
     const rows = await this.repo.listByProject(
       projectId,
-      limit + 1,
+      q.limit + 1,
       c ? { createdAt: new Date(c.createdAt), id: c.id } : null,
+      { type: q.type, from: q.from, to: q.to },
     );
-    const hasMore = rows.length > limit;
-    const page = hasMore ? rows.slice(0, limit) : rows;
+    const hasMore = rows.length > q.limit;
+    const page = hasMore ? rows.slice(0, q.limit) : rows;
     const last = page.at(-1);
     return {
       data: page,

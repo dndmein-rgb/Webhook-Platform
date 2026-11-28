@@ -16,4 +16,8 @@ export const eventParamsSchema = z.object({ eventId: z.string().min(1).max(64) }
 export const listEventsQuery = z.object({
   cursor: z.string().max(512).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
+  /** Prefix match: "order." returns order.created, order.paid, and so on. */
+  type: z.string().trim().min(1).max(100).optional(),
+  from: z.iso.datetime().optional(),
+  to: z.iso.datetime().optional(),
 });

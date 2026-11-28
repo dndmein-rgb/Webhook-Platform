@@ -2,13 +2,14 @@ import { useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { ApiError } from "../api/client";
-import { sendEvent } from "../api/events";
+import { sendEvent, type EventFilters } from "../api/events";
 import EmptyState from "../components/EmptyState";
 import ErrorBox from "../components/ErrorBox";
 import FormField, { inputClass } from "../components/FormField";
 import Modal from "../components/Modal";
 import { useSendTestEvent } from "../hooks/useConnect";
 import { useEvents } from "../hooks/useEvents";
+import { localToIso } from "../lib/format";
 
 function errorText(err: unknown): string | null {
   if (!err) return null;
@@ -23,8 +24,26 @@ function errorText(err: unknown): string | null {
 export default function EventsPage() {
   const { projectId = "" } = useParams();
   const qc = useQueryClient();
-  const { data, isLoading, error, hasNextPage, fetchNextPage, isFetchingNextPage } =
-    useEvents(projectId);
+
+  const [typeFilter, setTypeFilter] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+
+  const fromIso = localToIso(from);
+   const toIso = localToIso(to);
+   const typeValue = typeFilter.trim() || undefined;
+ 
+   const filters: EventFilters = {
+     type: typeValue,
+     from: fromIso,
+     to: toIso,
+   };
+   const filtersActive = [typeValue, fromIso, toIso].some(Boolean);
+
+  const { data, isLoading, error, hasNextPage, fetchNextPage, isFetchingNextPage } = useEvents(
+    projectId,
+    filters,
+  );
   const test = useSendTestEvent(projectId);
 
   const [sendOpen, setSendOpen] = useState(false);
@@ -40,7 +59,6 @@ export default function EventsPage() {
   async function onSend(e: FormEvent<HTMLFormElement>): Promise<void> {
     e.preventDefault();
     setSendError(null);
-
     let payload: unknown;
     try {
       payload = JSON.parse(payloadText);
@@ -48,7 +66,6 @@ export default function EventsPage() {
       setSendError("Payload must be valid JSON");
       return;
     }
-
     setBusy(true);
     try {
       const res = await sendEvent(projectId, apiKey.trim(), {
@@ -72,7 +89,7 @@ export default function EventsPage() {
     setSent(null);
   }
 
-  const sendTestButton = (
+  const testButton = (
     <button
       type="button"
       disabled={test.isPending}
@@ -93,12 +110,10 @@ export default function EventsPage() {
           <p className="mt-1 text-sm text-muted">Everything ingested into this project.</p>
         </div>
         <div className="flex gap-2">
-          {sendTestButton}
+          {testButton}
           <button
             type="button"
-            onClick={() => {
-              setSendOpen(true);
-            }}
+            onClick={() => { setSendOpen(true); }}
             className="rounded-md bg-accent px-3 py-2 text-sm font-medium text-white hover:bg-accent/90"
           >
             Send event
@@ -106,13 +121,58 @@ export default function EventsPage() {
         </div>
       </header>
 
+      <div className="grid grid-cols-1 gap-3 rounded-xl border border-border bg-panel p-4 md:grid-cols-[1fr_200px_200px_auto]">
+        <label className="block">
+          <span className="text-xs text-muted">Event type starts with</span>
+          <input
+            value={typeFilter}
+            onChange={(e) => { setTypeFilter(e.target.value); }}
+            placeholder="order."
+            className={`${inputClass} font-mono text-xs`}
+          />
+        </label>
+        <label className="block">
+          <span className="text-xs text-muted">From</span>
+          <input
+            type="datetime-local"
+            value={from}
+            onChange={(e) => { setFrom(e.target.value); }}
+            className={inputClass}
+          />
+        </label>
+        <label className="block">
+          <span className="text-xs text-muted">To</span>
+          <input
+            type="datetime-local"
+            value={to}
+            onChange={(e) => { setTo(e.target.value); }}
+            className={inputClass}
+          />
+        </label>
+        <div className="flex items-end">
+          {filtersActive && (
+            <button
+              type="button"
+              onClick={() => {
+                setTypeFilter("");
+                setFrom("");
+                setTo("");
+              }}
+              className="w-full rounded-md border border-border px-3 py-2 text-sm text-muted hover:bg-border/40 hover:text-white"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+      </div>
+
       <ErrorBox message={errorText(error) ?? errorText(test.error)} />
 
-      {test.isSuccess && (
+      {test.data && (
         <div className="flex items-center justify-between rounded-lg border border-ok/30 bg-ok/10 px-4 py-3 text-sm text-ok">
-          <span>Test event created. It appears below.</span>
-          <Link to={`/projects/${projectId}/deliveries`} className="font-medium underline">
-            View deliveries
+          <span>Test event accepted and appears below.</span>
+          <Link to={`/projects/${projectId}/events/${test.data.id}`} className="font-medium underline">
+            Open event
           </Link>
         </div>
       )}
@@ -125,18 +185,24 @@ export default function EventsPage() {
         </div>
       ) : events.length === 0 ? (
         <EmptyState
-          title="No events yet"
-          body="Events are what your app sends to the platform. Send a test event to try it, or connect your backend with an API key."
+          title={filtersActive ? "No events match these filters" : "No events yet"}
+          body={
+            filtersActive
+              ? "Widen the date range or clear the type filter."
+              : "Events are what your app sends to the platform. Send a test event to try it, or connect your backend with an API key."
+          }
           action={
-            <div className="flex gap-2">
-              {sendTestButton}
-              <Link
-                to={`/projects/${projectId}/connect`}
-                className="rounded-md border border-border px-3 py-2 text-sm hover:bg-border/40"
-              >
-                Connect your app
-              </Link>
-            </div>
+            filtersActive ? undefined : (
+              <div className="flex gap-2">
+                {testButton}
+                <Link
+                  to={`/projects/${projectId}/connect`}
+                  className="rounded-md border border-border px-3 py-2 text-sm hover:bg-border/40"
+                >
+                  Connect your app
+                </Link>
+              </div>
+            )
           }
         />
       ) : (
@@ -163,9 +229,7 @@ export default function EventsPage() {
             <div className="flex justify-center">
               <button
                 type="button"
-                onClick={() => {
-                  void fetchNextPage();
-                }}
+                onClick={() => { void fetchNextPage(); }}
                 disabled={isFetchingNextPage}
                 className="rounded-md border border-border px-4 py-2 text-sm hover:bg-border/40 disabled:opacity-50"
               >
@@ -200,9 +264,7 @@ export default function EventsPage() {
                 required
                 autoComplete="off"
                 value={apiKey}
-                onChange={(e) => {
-                  setApiKey(e.target.value);
-                }}
+                onChange={(e) => { setApiKey(e.target.value); }}
                 placeholder="whk_live_…"
                 className={inputClass}
               />
@@ -211,9 +273,7 @@ export default function EventsPage() {
               <input
                 required
                 value={type}
-                onChange={(e) => {
-                  setType(e.target.value);
-                }}
+                onChange={(e) => { setType(e.target.value); }}
                 className={inputClass}
               />
             </FormField>
@@ -222,9 +282,7 @@ export default function EventsPage() {
                 required
                 rows={6}
                 value={payloadText}
-                onChange={(e) => {
-                  setPayloadText(e.target.value);
-                }}
+                onChange={(e) => { setPayloadText(e.target.value); }}
                 className={`${inputClass} font-mono text-xs`}
               />
             </FormField>

@@ -29,24 +29,13 @@ export default function ProjectLayout() {
           <div className="truncate font-semibold">{project.name}</div>
         </div>
         <nav className="flex flex-col gap-1">
-          <NavLink to={`${base}/connect`} className={sectionLink}>
-            Connect
-          </NavLink>
-          <NavLink to={base} end className={sectionLink}>
-            Overview
-          </NavLink>
-          <NavLink to={`${base}/endpoints`} className={sectionLink}>
-            Endpoints
-          </NavLink>
-          <NavLink to={`${base}/api-keys`} className={sectionLink}>
-            API keys
-          </NavLink>
-          <NavLink to={`${base}/events`} className={sectionLink}>
-            Events
-          </NavLink>
-          <NavLink to={`${base}/deliveries`} className={sectionLink}>
-            Deliveries
-          </NavLink>
+          <NavLink to={`${base}/connect`} className={sectionLink}>Connect</NavLink>
+          <NavLink to={base} end className={sectionLink}>Overview</NavLink>
+          <NavLink to={`${base}/endpoints`} className={sectionLink}>Endpoints</NavLink>
+          <NavLink to={`${base}/api-keys`} className={sectionLink}>API keys</NavLink>
+          <NavLink to={`${base}/events`} className={sectionLink}>Events</NavLink>
+          <NavLink to={`${base}/deliveries`} className={sectionLink}>Deliveries</NavLink>
+          <NavLink to={`${base}/activity`} className={sectionLink}>Activity</NavLink>
         </nav>
       </aside>
       <section className="min-w-0 flex-1">

@@ -1,7 +1,10 @@
 import { Router, type RequestHandler } from "express";
+import { z } from "zod";
 import { parse, requireProject } from "../../lib/request.js";
 import { deliveryParams, listDeliveriesQuery } from "./deliveries.schemas.js";
 import type { DeliveriesService } from "./deliveries.service.js";
+
+const eventParams = z.object({ eventId: z.string().min(1).max(64) });
 
 const noStore: RequestHandler = (_req, res, next) => {
   res.set("Cache-Control", "no-store");
@@ -36,6 +39,13 @@ export function createDeliveriesRouter(
     const { deliveryId } = parse(deliveryParams, req.params);
     const attempts = await service.attempts(requireProject(req).id, deliveryId);
     res.json({ data: attempts });
+  });
+
+  /** All deliveries created by one event. Used by the event detail page and the test panel. */
+  router.get("/events/:eventId/deliveries", ...guards, noStore, async (req, res) => {
+    const { eventId } = parse(eventParams, req.params);
+    const page = await service.list(requireProject(req).id, { eventId }, undefined, 100);
+    res.json(page);
   });
 
   return router;

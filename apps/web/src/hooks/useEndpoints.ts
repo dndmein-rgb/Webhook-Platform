@@ -3,6 +3,8 @@ import * as endpoints from "../api/endpoints";
 
 export const endpointKeys = {
   list: (projectId: string) => ["projects", projectId, "endpoints"] as const,
+  health: (projectId: string, id: string) =>
+    ["projects", projectId, "endpoints", id, "health"] as const,
 };
 
 export function useEndpoints(projectId: string) {
@@ -10,17 +12,33 @@ export function useEndpoints(projectId: string) {
     queryKey: endpointKeys.list(projectId),
     queryFn: () => endpoints.listEndpoints(projectId),
     enabled: projectId.length > 0,
-    refetchInterval: 15_000, // status changes when breakers trip
+    refetchInterval: 10_000,
+  });
+}
+
+export function useEndpointHealth(projectId: string, id: string) {
+  return useQuery({
+    queryKey: endpointKeys.health(projectId, id),
+    queryFn: () => endpoints.getEndpointHealth(projectId, id),
+    enabled: projectId.length > 0 && id.length > 0,
+    refetchInterval: 10_000,
   });
 }
 
 export function useEndpointMutations(projectId: string) {
   const qc = useQueryClient();
-  const invalidate = () => qc.invalidateQueries({ queryKey: endpointKeys.list(projectId) });
+  const invalidate = () => {
+    void qc.invalidateQueries({ queryKey: endpointKeys.list(projectId) });
+    void qc.invalidateQueries({ queryKey: ["projects", projectId, "endpoints"] });
+  };
 
   const create = useMutation({
-    mutationFn: (input: endpoints.CreateEndpointInput) =>
-      endpoints.createEndpoint(projectId, input),
+    mutationFn: (input: endpoints.EndpointInput) => endpoints.createEndpoint(projectId, input),
+    onSuccess: invalidate,
+  });
+  const update = useMutation({
+    mutationFn: ({ id, input }: { id: string; input: Partial<endpoints.EndpointInput> }) =>
+      endpoints.updateEndpoint(projectId, id, input),
     onSuccess: invalidate,
   });
   const pause = useMutation({
@@ -40,5 +58,5 @@ export function useEndpointMutations(projectId: string) {
     onSuccess: invalidate,
   });
 
-  return { create, pause, resume, rotate, remove };
+  return { create, update, pause, resume, rotate, remove };
 }

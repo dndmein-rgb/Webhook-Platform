@@ -22,11 +22,10 @@ export function useChecklist(projectId: string) {
 
   const events = useQuery({
     queryKey: ["projects", projectId, "events", "checklist"],
-    queryFn: () => listEvents(projectId),
+    queryFn: () => listEvents(projectId, undefined),
     enabled,
     refetchInterval: 10_000,
   });
-
   const succeeded = useQuery({
     queryKey: ["projects", projectId, "deliveries", "checklist-succeeded"],
     queryFn: () => listDeliveries(projectId, { status: "succeeded" }),

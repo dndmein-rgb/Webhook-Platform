@@ -16,7 +16,7 @@ export interface EndpointUpdate {
   rateLimitPerMin?: number | null;
 }
 
-// Every method takes projectId or an id that was already tenant-checked. Tenancy stays in the signature.
+// Every method takes projectId or an id that was already tenant-checked.
 export class EndpointsRepository {
   constructor(private readonly db: DbClient) {}
 
@@ -34,7 +34,7 @@ export class EndpointsRepository {
     return this.db.endpoint.findMany({
       where: { projectId },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      take: 100, // cursor pagination arrives in Phase 7
+      take: 100,
     });
   }
 
@@ -50,7 +50,7 @@ export class EndpointsRepository {
     return rows[0] ?? null;
   }
 
-  /** Compare-and-set: only transitions from an allowed state succeed. Race-safe. */
+  /** Compare-and-set: only transitions from an allowed state succeed. */
   async setStatusIf(
     projectId: string,
     id: string,
@@ -88,5 +88,25 @@ export class EndpointsRepository {
       await tx.endpointSecret.create({ data: { endpointId, version, ciphertext } });
       return version;
     });
+  }
+
+  /** Most recent successful and failed attempts for one endpoint. Read-only. */
+  async attemptSummary(endpointId: string) {
+    const [lastSuccess, lastError] = await Promise.all([
+      this.db.deliveryAttempt.findFirst({
+        where: { statusCode: { gte: 200, lte: 299 }, delivery: { endpointId } },
+        orderBy: { createdAt: "desc" },
+        select: { createdAt: true, statusCode: true, latencyMs: true },
+      }),
+      this.db.deliveryAttempt.findFirst({
+        where: {
+          OR: [{ errorType: { not: null } }, { statusCode: { gte: 400 } }],
+          delivery: { endpointId },
+        },
+        orderBy: { createdAt: "desc" },
+        select: { createdAt: true, statusCode: true, errorType: true, responseBody: true },
+      }),
+    ]);
+    return { lastSuccess, lastError };
   }
 }

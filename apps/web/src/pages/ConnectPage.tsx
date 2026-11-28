@@ -2,8 +2,9 @@ import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ApiError } from "../api/client";
 import { getProject } from "../api/projects";
-import ErrorBox from "../components/ErrorBox";
 import CodeTabs from "../components/CodeTabs";
+import ErrorBox from "../components/ErrorBox";
+import { TestDeliveryPanel } from "../components/DeliveryPanel";
 import { useApiKeys } from "../hooks/useApiKeys";
 import { useChecklist } from "../hooks/useChecklist";
 import { useEndpoints } from "../hooks/useEndpoints";
@@ -135,11 +136,10 @@ export default function ConnectPage() {
         </Link>
       </Step>
 
-      <Step n={4} title="Send a test event" done={testDone}>
+      <Step n={4} title="Send a test event and confirm delivery" done={testDone}>
         <p className="mb-3 text-sm text-muted">
-          Sends a <code className="font-mono">test.ping</code> through the real pipeline to every
-          active endpoint that subscribes to it (<code className="font-mono">*</code> or{" "}
-          <code className="font-mono">test.*</code>).
+          Sends a <code className="font-mono">test.ping</code> through the real pipeline. Success
+          here means your endpoint answered, not just that the event was accepted.
         </p>
 
         {hasEndpoint && receivers.length === 0 && (
@@ -150,23 +150,25 @@ export default function ConnectPage() {
           </div>
         )}
 
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            disabled={receivers.length === 0 || test.isPending}
-            onClick={() => {
-              test.mutate();
-            }}
-            className="rounded-md bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {test.isPending ? "Sending…" : "Send test event"}
-          </button>
-          {test.isSuccess && (
-            <Link to={`${base}/deliveries`} className="text-sm text-accent">
-              View deliveries →
+        <button
+          type="button"
+          disabled={receivers.length === 0 || test.isPending}
+          onClick={() => {
+            test.mutate();
+          }}
+          className="rounded-md bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {test.isPending ? "Sending…" : test.data ? "Send another test" : "Send test event"}
+        </button>
+
+        {test.data && (
+          <div className="mt-5">
+            <TestDeliveryPanel projectId={projectId} eventId={test.data.id} />
+            <Link to={`${base}/deliveries`} className="mt-3 inline-block text-sm text-accent">
+              View all deliveries →
             </Link>
-          )}
-        </div>
+          </div>
+        )}
       </Step>
 
       <section className="space-y-4 rounded-xl border border-border bg-panel p-6">

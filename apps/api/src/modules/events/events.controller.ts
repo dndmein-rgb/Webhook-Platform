@@ -36,15 +36,19 @@ export function createEventsController(service: EventsService) {
     },
 
     sendTest: async (req: Request, res: Response) => {
-      const project = requireProject(req);
-      const userId = requireUserId(req);
-      const result = await service.sendTest(project.id, userId);
+      const result = await service.sendTest(requireProject(req).id, requireUserId(req));
       res.status(202).json(dto(result.event));
     },
 
     list: async (req: Request, res: Response) => {
       const q = parse(listEventsQuery, req.query);
-      const page = await service.list(requireProject(req).id, q.cursor, q.limit);
+      const page = await service.list(requireProject(req).id, {
+        cursor: q.cursor,
+        limit: q.limit,
+        type: q.type,
+        from: q.from ? new Date(q.from) : undefined,
+        to: q.to ? new Date(q.to) : undefined,
+      });
       res.json({ data: page.data.map(dto), nextCursor: page.nextCursor });
     },
 

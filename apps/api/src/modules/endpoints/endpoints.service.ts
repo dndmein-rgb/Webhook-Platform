@@ -37,12 +37,44 @@ export interface RotatedSecret {
   secretVersion: number;
   signingSecret: string;
   previousSecretExpiresAt: Date;
+  graceHours: number;
+}
+
+export interface EndpointHealth {
+  id: string;
+  status: EndpointStatus;
+  consecutiveFailures: number;
+  pausedUntil: Date | null;
+  reason: string;
+  lastSuccess: { at: Date; statusCode: number | null; latencyMs: number | null } | null;
+  lastError: {
+    at: Date;
+    statusCode: number | null;
+    errorType: string | null;
+    responseBody: string | null;
+  } | null;
 }
 
 const notFound = () => new AppError(404, "endpoint_not_found", "Endpoint not found");
 
 /** Binds ciphertext to its endpoint. A row copied across endpoints will fail to decrypt. */
 const secretAad = (endpointId: string) => `endpoint-secret:${endpointId}`;
+
+/** Plain-language reason for each status, shown to the user. */
+export function explainStatus(status: EndpointStatus): string {
+  switch (status) {
+    case "active":
+      return "Receiving deliveries normally.";
+    case "user_paused":
+      return "Paused by you. Resume it to deliver again.";
+    case "paused":
+      return "Paused automatically after repeated failures. It is retried after the pause deadline.";
+    case "half_open":
+      return "Recovering: sending a single test request to check the receiver.";
+    case "disabled":
+      return "Disabled after the receiver returned 410 Gone or failed recovery checks. Fix the URL, then resume.";
+  }
+}
 
 export class EndpointsService {
   private readonly now: () => Date;
@@ -105,6 +137,34 @@ export class EndpointsService {
     return endpoint;
   }
 
+  /** Health for one endpoint: status, failure streak, last success, last error, and why. */
+  async health(projectId: string, id: string): Promise<EndpointHealth> {
+    const endpoint = await this.get(projectId, id);
+    const { lastSuccess, lastError } = await this.d.repo.attemptSummary(id);
+    return {
+      id,
+      status: endpoint.status,
+      consecutiveFailures: endpoint.consecutiveFailures,
+      pausedUntil: endpoint.pausedUntil,
+      reason: explainStatus(endpoint.status),
+      lastSuccess: lastSuccess
+        ? {
+            at: lastSuccess.createdAt,
+            statusCode: lastSuccess.statusCode,
+            latencyMs: lastSuccess.latencyMs ?? null,
+          }
+        : null,
+      lastError: lastError
+        ? {
+            at: lastError.createdAt,
+            statusCode: lastError.statusCode,
+            errorType: lastError.errorType,
+            responseBody: lastError.responseBody,
+          }
+        : null,
+    };
+  }
+
   async update(
     projectId: string,
     id: string,
@@ -162,7 +222,7 @@ export class EndpointsService {
     meta: RequestMeta,
   ): Promise<Endpoint> {
     const current = await this.get(projectId, id);
-    if (current.status === to) return current; // idempotent
+    if (current.status === to) return current;
 
     if (action === "resume" && (current.status === "paused" || current.status === "half_open")) {
       throw new ConflictError(
@@ -236,6 +296,11 @@ export class EndpointsService {
       meta: { secretVersion, previousExpiresAt: graceEndsAt.toISOString() },
       ...meta,
     });
-    return { secretVersion, signingSecret, previousSecretExpiresAt: graceEndsAt };
+    return {
+      secretVersion,
+      signingSecret,
+      previousSecretExpiresAt: graceEndsAt,
+      graceHours: this.d.options.graceHours,
+    };
   }
 }

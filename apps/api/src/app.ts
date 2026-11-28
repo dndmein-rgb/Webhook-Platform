@@ -49,6 +49,8 @@ import { createReplayRouter } from "./modules/replay/replay.routes.js";
 import type { ReplayService } from "./modules/replay/replay.service.js";
 import type { DeliveriesService } from "./modules/deliveries/deliveries.service.js";
 import { createDeliveriesRouter } from "./modules/deliveries/deliveries.routes.js";
+import type { AuditService } from "./modules/audit/audit.service.js";
+import { createAuditRouter } from "./modules/audit/audit.routes.js";
 
 export interface AppDeps {
   env: Env;
@@ -63,6 +65,7 @@ export interface AppDeps {
   events: EventsService;
   replay: ReplayService;
   deliveries: DeliveriesService;
+  audit: AuditService;
   metrics: Metrics;
 }
 
@@ -187,6 +190,8 @@ export function createApp(d: AppDeps): Express {
     "/v1/projects/:projectId",
     createDeliveriesRouter(d.deliveries, [authenticate, requireOwner]),
   );
+
+  app.use("/v1/projects/:projectId", createAuditRouter(d.audit, [authenticate, requireOwner]));
 
   app.get("/metrics", async (_req, res) => {
     res.setHeader("content-type", d.metrics.registry.contentType);

@@ -33,8 +33,25 @@ export interface Endpoint {
   eventTypes: string[];
   timeoutMs: number;
   rateLimitPerMin: number | null;
+  consecutiveFailures: number;
+  pausedUntil: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface EndpointHealth {
+  id: string;
+  status: EndpointStatus;
+  consecutiveFailures: number;
+  pausedUntil: string | null;
+  reason: string;
+  lastSuccess: { at: string; statusCode: number | null; latencyMs: number | null } | null;
+  lastError: {
+    at: string;
+    statusCode: number | null;
+    errorType: string | null;
+    responseBody: string | null;
+  } | null;
 }
 
 export type ApiKeyScope = "events:write" | "endpoints:write";
@@ -82,4 +99,24 @@ export interface DeliveryAttempt {
   responseBody: string | null;
   errorType: string | null;
   createdAt: string;
+}
+
+export interface AuditEntry {
+  id: string;
+  actorType: "user" | "api_key" | "system";
+  actorId: string | null;
+  action: string;
+  resource: string | null;
+  resourceId: string | null;
+  meta: unknown;
+  createdAt: string;
+}
+
+export interface ReplayDeadResult {
+  matched: number;
+  limit: number;
+  willReplay: number;
+  dryRun: boolean;
+  replayId: string | null;
+  deliveryIds: string[];
 }

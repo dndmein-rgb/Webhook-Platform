@@ -1,13 +1,16 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import * as events from "../api/events";
+import type { EventFilters } from "../api/events";
 
-export function useEvents(projectId: string) {
+export function useEvents(projectId: string, filters: EventFilters = {}) {
+  const key = { type: filters.type ?? null, from: filters.from ?? null, to: filters.to ?? null };
   return useInfiniteQuery({
-    queryKey: ["projects", projectId, "events"],
-    queryFn: ({ pageParam }) => events.listEvents(projectId, pageParam),
+    queryKey: ["projects", projectId, "events", key],
+    queryFn: ({ pageParam }) => events.listEvents(projectId, pageParam, filters),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     enabled: projectId.length > 0,
+    refetchInterval: 15_000,
   });
 }
 

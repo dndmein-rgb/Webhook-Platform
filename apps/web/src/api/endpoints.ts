@@ -1,7 +1,7 @@
 import { api } from "./client";
-import type { Endpoint, Page } from "./types";
+import type { Endpoint, EndpointHealth, Page } from "./types";
 
-export interface CreateEndpointInput {
+export interface EndpointInput {
   url: string;
   eventTypes: string[];
   timeoutMs: number;
@@ -16,6 +16,7 @@ export interface RotatedSecret {
   secretVersion: number;
   signingSecret: string;
   previousSecretExpiresAt: string;
+  graceHours: number;
 }
 
 const base = (projectId: string) => `/v1/projects/${projectId}/endpoints`;
@@ -27,11 +28,20 @@ export function listEndpoints(projectId: string): Promise<Page<Endpoint>> {
   }));
 }
 
-export function createEndpoint(
-  projectId: string,
-  input: CreateEndpointInput,
-): Promise<CreatedEndpoint> {
+export function createEndpoint(projectId: string, input: EndpointInput): Promise<CreatedEndpoint> {
   return api<CreatedEndpoint>(base(projectId), { method: "POST", body: input });
+}
+
+export function updateEndpoint(
+  projectId: string,
+  id: string,
+  input: Partial<EndpointInput>,
+): Promise<Endpoint> {
+  return api<Endpoint>(`${base(projectId)}/${id}`, { method: "PATCH", body: input });
+}
+
+export function getEndpointHealth(projectId: string, id: string): Promise<EndpointHealth> {
+  return api<EndpointHealth>(`${base(projectId)}/${id}/health`);
 }
 
 export function pauseEndpoint(projectId: string, id: string): Promise<Endpoint> {

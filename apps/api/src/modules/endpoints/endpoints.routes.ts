@@ -15,6 +15,7 @@ export function createEndpointsRouter(
   router.post("/", controller.create);
   router.get("/", controller.list);
   router.get("/:endpointId", controller.get);
+  router.get("/:endpointId/health", controller.health);
   router.patch("/:endpointId", controller.update);
   router.delete("/:endpointId", controller.remove);
   router.post("/:endpointId/pause", controller.pause);

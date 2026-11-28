@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider } from "./auth/AuthContext";
 import RequireAuth from "./auth/RequireAuth";
 import Layout from "./components/Layout";
+import ActivityPage from "./pages/ActivityPage";
 import ApiKeysPage from "./pages/ApiKeysPage";
 import ConnectPage from "./pages/ConnectPage";
 import DeliveriesPage from "./pages/DeliveriesPage";
@@ -43,6 +44,7 @@ export default function App() {
                   <Route path="events" element={<EventsPage />} />
                   <Route path="events/:eventId" element={<EventDetailPage />} />
                   <Route path="deliveries" element={<DeliveriesPage />} />
+                  <Route path="activity" element={<ActivityPage />} />
                 </Route>
 
                 <Route path="/" element={<Navigate to="/projects" replace />} />

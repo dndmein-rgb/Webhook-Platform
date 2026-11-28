@@ -12,11 +12,15 @@ export interface AuditEntry {
   userAgent?: string | undefined;
 }
 
+export interface AuditCursor {
+  createdAt: Date;
+  id: string;
+}
+
 export class AuditRepository {
   constructor(private readonly db: DbClient) {}
 
   async insert(e: AuditEntry): Promise<void> {
-    // `?? null`: Prisma's optional inputs reject explicit undefined under exactOptionalPropertyTypes.
     await this.db.auditLog.create({
       data: {
         actorType: e.actorType,
@@ -29,6 +33,25 @@ export class AuditRepository {
         ip: e.ip ?? null,
         userAgent: e.userAgent ?? null,
       },
+    });
+  }
+
+  /** Newest first, keyset-paginated on (createdAt, id). */
+  listByProject(projectId: string, limit: number, cursor: AuditCursor | null) {
+    return this.db.auditLog.findMany({
+      where: {
+        projectId,
+        ...(cursor
+          ? {
+              OR: [
+                { createdAt: { lt: cursor.createdAt } },
+                { createdAt: cursor.createdAt, id: { lt: cursor.id } },
+              ],
+            }
+          : {}),
+      },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: limit,
     });
   }
 }

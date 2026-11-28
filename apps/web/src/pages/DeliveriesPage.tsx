@@ -4,12 +4,15 @@ import { ApiError } from "../api/client";
 import type { DeliveryFilters } from "../api/deliveries";
 import type { Delivery, DeliveryStatus } from "../api/types";
 import ConfirmButton from "../components/ConfirmButton";
+import ConfirmDialog from "../components/ConfirmDialog";
 import Drawer from "../components/Drawer";
+import EmptyState from "../components/EmptyState";
 import ErrorBox from "../components/ErrorBox";
 import { inputClass } from "../components/FormField";
 import StatusBadge from "../components/StatusBadge";
-import EmptyState from "../components/EmptyState";
 import { useAttempts, useDeliveries, useReplay } from "../hooks/useDeliveries";
+import { useEndpoints } from "../hooks/useEndpoints";
+import { localToIso } from "../lib/format";
 import DeliveryAttemptsView from "./DeliveryAttemptsView";
 
 const STATUSES: ("" | DeliveryStatus)[] = ["", "pending", "in_flight", "succeeded", "dead"];
@@ -28,26 +31,40 @@ export default function DeliveriesPage() {
   const [status, setStatus] = useState<"" | DeliveryStatus>("");
   const [eventId, setEventId] = useState("");
   const [endpointId, setEndpointId] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
   const [selected, setSelected] = useState<Delivery | null>(null);
+  const [bulkPreview, setBulkPreview] = useState<{ endpointId: string; matched: number; willReplay: number; limit: number } | null>(null);
 
-  const filters = useMemo<Omit<DeliveryFilters, "cursor">>(
-    () => ({
+  const filters = useMemo<Omit<DeliveryFilters, "cursor">>(() => {
+    const fromIso = localToIso(from);
+    const toIso = localToIso(to);
+    const trimmedEventId = eventId.trim();
+  
+    return {
       ...(status !== "" ? { status } : {}),
-      ...(eventId.trim() !== "" ? { eventId: eventId.trim() } : {}),
-      ...(endpointId.trim() !== "" ? { endpointId: endpointId.trim() } : {}),
-    }),
-    [status, eventId, endpointId],
-  );
-    const filtersActive = status !== "" || eventId.trim() !== "" || endpointId.trim() !== "";
+      ...(trimmedEventId ? { eventId: trimmedEventId } : {}),
+      ...(endpointId ? { endpointId } : {}),
+      ...(fromIso ? { from: fromIso } : {}),
+      ...(toIso ? { to: toIso } : {}),
+    };
+  }, [status, eventId, endpointId, from, to]);
+  const filtersActive = Object.keys(filters).length > 0;
 
+  const endpoints = useEndpoints(projectId);
   const { data, isLoading, error, hasNextPage, fetchNextPage, isFetchingNextPage, refetch } =
     useDeliveries(projectId, filters);
-  const { replayOne, replayEvent } = useReplay(projectId);
+  const { replayOne, replayEvent, replayDeadPreview, replayDeadRun } = useReplay(projectId);
   const attempts = useAttempts(projectId, selected?.id ?? null);
 
   const rows = data?.pages.flatMap((p) => p.data) ?? [];
-  const actionError = errorText(replayOne.error ?? replayEvent.error);
-  const listError = errorText(error);
+  const actionError = errorText(replayOne.error ?? replayEvent.error ?? replayDeadRun.error ?? replayDeadPreview.error);
+
+  async function openBulkPreview(): Promise<void> {
+    if (!endpointId) return;
+    const p = await replayDeadPreview.mutateAsync(endpointId);
+    setBulkPreview({ endpointId, matched: p.matched, willReplay: p.willReplay, limit: p.limit });
+  }
 
   return (
     <div className="space-y-6">
@@ -56,25 +73,33 @@ export default function DeliveriesPage() {
           <h1 className="text-2xl font-semibold tracking-tight">Deliveries</h1>
           <p className="mt-1 text-sm text-muted">Every attempt to send an event to an endpoint.</p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            void refetch();
-          }}
-          className="rounded-md border border-border px-3 py-2 text-sm text-muted hover:bg-border/40 hover:text-white"
-        >
-          Refresh
-        </button>
+        <div className="flex gap-2">
+          {endpointId && (
+            <button
+              type="button"
+              onClick={() => { void openBulkPreview().catch(() => undefined); }}
+              disabled={replayDeadPreview.isPending}
+              className="rounded-md border border-border px-3 py-2 text-sm hover:bg-border/40 disabled:opacity-50"
+            >
+              {replayDeadPreview.isPending ? "Checking…" : "Replay dead for endpoint"}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => { void refetch(); }}
+            className="rounded-md border border-border px-3 py-2 text-sm text-muted hover:bg-border/40 hover:text-white"
+          >
+            Refresh
+          </button>
+        </div>
       </header>
 
-      <div className="grid grid-cols-1 gap-3 rounded-xl border border-border bg-panel p-4 md:grid-cols-[180px_1fr_1fr_auto]">
+      <div className="grid grid-cols-1 gap-3 rounded-xl border border-border bg-panel p-4 md:grid-cols-6">
         <label className="block">
-          <span className="sr-only">Status</span>
+          <span className="text-xs text-muted">Status</span>
           <select
             value={status}
-            onChange={(e) => {
-              setStatus(e.target.value as "" | DeliveryStatus);
-            }}
+            onChange={(e) => { setStatus(e.target.value as "" | DeliveryStatus); }}
             className={inputClass}
           >
             {STATUSES.map((s) => (
@@ -84,40 +109,58 @@ export default function DeliveriesPage() {
             ))}
           </select>
         </label>
-
-        <input
-          value={eventId}
-          onChange={(e) => {
-            setEventId(e.target.value);
-          }}
-          placeholder="Filter by event ID"
-          className={`${inputClass} font-mono text-xs`}
-        />
-
-        <input
-          value={endpointId}
-          onChange={(e) => {
-            setEndpointId(e.target.value);
-          }}
-          placeholder="Filter by endpoint ID"
-          className={`${inputClass} font-mono text-xs`}
-        />
-
-        {eventId.trim() !== "" && (
-          <button
-            type="button"
-            onClick={() => {
-              replayEvent.mutate(eventId.trim());
-            }}
-            disabled={replayEvent.isPending}
-            className="rounded-md bg-accent px-3 py-2 text-sm font-medium text-white hover:bg-accent/90 disabled:opacity-50"
+        <label className="block">
+          <span className="text-xs text-muted">Endpoint</span>
+          <select
+            value={endpointId}
+            onChange={(e) => { setEndpointId(e.target.value); }}
+            className={inputClass}
           >
-            {replayEvent.isPending ? "Replaying…" : "Replay event"}
-          </button>
-        )}
+            <option value="">All endpoints</option>
+            {(endpoints.data?.data ?? []).map((ep) => (
+              <option key={ep.id} value={ep.id}>
+                {ep.url.length > 36 ? `${ep.url.slice(0, 36)}…` : ep.url}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="block">
+          <span className="text-xs text-muted">Event ID</span>
+          <input
+            value={eventId}
+            onChange={(e) => { setEventId(e.target.value); }}
+            placeholder="cmw…"
+            className={`${inputClass} font-mono text-xs`}
+          />
+        </label>
+        <label className="block">
+          <span className="text-xs text-muted">From</span>
+          <input type="datetime-local" value={from} onChange={(e) => { setFrom(e.target.value); }} className={inputClass} />
+        </label>
+        <label className="block">
+          <span className="text-xs text-muted">To</span>
+          <input type="datetime-local" value={to} onChange={(e) => { setTo(e.target.value); }} className={inputClass} />
+        </label>
+        <div className="flex items-end">
+          {filtersActive && (
+            <button
+              type="button"
+              onClick={() => {
+                setStatus("");
+                setEventId("");
+                setEndpointId("");
+                setFrom("");
+                setTo("");
+              }}
+              className="w-full rounded-md border border-border px-3 py-2 text-sm text-muted hover:bg-border/40 hover:text-white"
+            >
+              Clear
+            </button>
+          )}
+        </div>
       </div>
 
-      <ErrorBox message={listError ?? actionError} />
+      <ErrorBox message={errorText(error) ?? actionError} />
 
       {isLoading ? (
         <div className="space-y-2">
@@ -127,26 +170,14 @@ export default function DeliveriesPage() {
         </div>
       ) : rows.length === 0 ? (
         <EmptyState
-          title="No deliveries match"
+          title={filtersActive ? "No deliveries match these filters" : "No deliveries yet"}
           body={
             filtersActive
-              ? "Clear the filters to see every delivery."
+              ? "Clear the filters or widen the date range."
               : "A delivery is created each time an event matches an endpoint. Send a test event to see one."
           }
           action={
-            filtersActive ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setStatus("");
-                  setEventId("");
-                  setEndpointId("");
-                }}
-                className="rounded-md border border-border px-3 py-2 text-sm hover:bg-border/40"
-              >
-                Clear filters
-              </button>
-            ) : (
+            filtersActive ? undefined : (
               <Link
                 to={`/projects/${projectId}/connect`}
                 className="rounded-md bg-accent px-3 py-2 text-sm font-medium text-white hover:bg-accent/90"
@@ -176,29 +207,25 @@ export default function DeliveriesPage() {
                     <td className="px-4 py-3">
                       <button
                         type="button"
-                        onClick={() => {
-                          setSelected(d);
-                        }}
+                        onClick={() => { setSelected(d); }}
                         className="rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                       >
                         <StatusBadge status={d.status} />
                       </button>
                     </td>
                     <td className="px-4 py-3 tabular-nums text-muted">{d.attemptCount}</td>
-                    <td className="px-4 py-3 text-muted">
-                      {d.deadReason ?? (d.replayOfId ? "replay" : "—")}
-                    </td>
-                    <td className="px-4 py-3 font-mono text-xs text-muted">
-                      {d.eventId.slice(0, 12)}…
+                    <td className="px-4 py-3 text-muted">{d.deadReason ?? (d.replayOfId ? "replay" : "—")}</td>
+                    <td className="px-4 py-3">
+                      <Link to={`/projects/${projectId}/events/${d.eventId}`} className="font-mono text-xs text-accent hover:underline">
+                        {d.eventId.slice(0, 12)}…
+                      </Link>
                     </td>
                     <td className="px-4 py-3 text-muted">{new Date(d.createdAt).toLocaleString()}</td>
                     <td className="px-4 py-3 text-right">
                       <div className="flex justify-end gap-1">
                         <button
                           type="button"
-                          onClick={() => {
-                            setSelected(d);
-                          }}
+                          onClick={() => { setSelected(d); }}
                           className="rounded-md px-3 py-1.5 text-sm text-muted hover:bg-border/50 hover:text-white"
                         >
                           Inspect
@@ -208,9 +235,7 @@ export default function DeliveriesPage() {
                             label="Replay"
                             confirmLabel="Replay now"
                             disabled={replayOne.isPending}
-                            onConfirm={() => {
-                              replayOne.mutate(d.id);
-                            }}
+                            onConfirm={() => { replayOne.mutate(d.id); }}
                           />
                         )}
                       </div>
@@ -225,9 +250,7 @@ export default function DeliveriesPage() {
             <div className="flex justify-center">
               <button
                 type="button"
-                onClick={() => {
-                  void fetchNextPage();
-                }}
+                onClick={() => { void fetchNextPage(); }}
                 disabled={isFetchingNextPage}
                 className="rounded-md border border-border px-4 py-2 text-sm hover:bg-border/40 disabled:opacity-50"
               >
@@ -238,12 +261,44 @@ export default function DeliveriesPage() {
         </>
       )}
 
+      {/* Bulk replay (item 6): preview first, then confirm with the cap shown. */}
+      <ConfirmDialog
+        open={bulkPreview !== null}
+        title="Replay dead deliveries?"
+        confirmLabel={`Replay ${String(bulkPreview?.willReplay ?? 0)} deliveries`}
+        busy={replayDeadRun.isPending}
+        onClose={() => { setBulkPreview(null); }}
+        onConfirm={() => {
+          if (!bulkPreview) return;
+          replayDeadRun.mutate(bulkPreview.endpointId, {
+            onSettled: () => { setBulkPreview(null); },
+          });
+        }}
+      >
+        {bulkPreview?.matched === 0 && (
+          <p>No dead deliveries for this endpoint. Nothing to replay.</p>
+        )}
+        {bulkPreview && bulkPreview.matched > 0 && (
+          <>
+            <p>
+              <span className="font-semibold text-white">{String(bulkPreview.matched)}</span> dead
+              deliveries match this endpoint.
+              {bulkPreview.matched > bulkPreview.limit
+                ? ` Only the oldest ${String(bulkPreview.limit)} will be replayed per request; run it again for the rest.`
+                : " All of them will be replayed, oldest first."}
+            </p>
+            <p className="text-muted">
+              Each replay is a new delivery. Originals stay dead as a record. Your receiver will
+              get these again, so make sure it is ready to handle duplicates.
+            </p>
+          </>
+        )}
+      </ConfirmDialog>
+
       <Drawer
         open={selected !== null}
         title={selected ? `Delivery ${selected.id.slice(0, 12)}…` : ""}
-        onClose={() => {
-          setSelected(null);
-        }}
+        onClose={() => { setSelected(null); }}
       >
         {selected && (
           <DeliveryAttemptsView

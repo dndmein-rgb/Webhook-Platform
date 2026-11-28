@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
-import type { DbClient } from "@whk/db";
+import type { DbClient, Prisma } from "@whk/db";
 import { AppError, NotFoundError } from "../../lib/errors.js";
 import type { AuditService } from "../audit/audit.service.js";
 import type { RequestMeta } from "../auth/auth.service.js";
 
 export const MAX_EVENT_REPLAY_FANOUT = 500;
+export const MAX_RANGE_REPLAY = 5_000;
+export const MAX_DEAD_REPLAY = 500;
 
 interface OriginalRow {
   id: string;
@@ -16,7 +18,24 @@ export interface ReplayResult {
   replayId: string;
   deliveryIds: string[];
 }
-export const MAX_RANGE_REPLAY = 5_000;
+
+export interface ReplayDeadOptions {
+  dryRun: boolean;
+  limit: number;
+}
+
+export interface ReplayDeadResult {
+  /** Dead deliveries that match the endpoint, before the cap. */
+  matched: number;
+  /** The cap that applies to this request. */
+  limit: number;
+  /** How many will be (or would be) replayed: min(matched, limit). */
+  willReplay: number;
+  dryRun: boolean;
+  replayId: string | null;
+  deliveryIds: string[];
+}
+
 export class ReplayService {
   constructor(
     private readonly db: DbClient,
@@ -35,7 +54,6 @@ export class ReplayService {
       select: { id: true, eventId: true, endpointId: true },
     });
     if (!original) throw new NotFoundError("Delivery not found");
-
     return this.createReplay([original], projectId, actorId, meta);
   }
 
@@ -59,6 +77,77 @@ export class ReplayService {
         `Event has more than ${String(MAX_EVENT_REPLAY_FANOUT)} deliveries`,
       );
     }
+    return this.createReplay(rows, projectId, actorId, meta);
+  }
+
+  /**
+   * Replays dead deliveries for one endpoint, oldest first, capped at `limit`.
+   * With dryRun, returns the count that would be replayed and creates nothing.
+   */
+  async replayDeadForEndpoint(
+    projectId: string,
+    endpointId: string,
+    opts: ReplayDeadOptions,
+    actorId: string,
+    meta: RequestMeta,
+  ): Promise<ReplayDeadResult> {
+    const limit = Math.min(opts.limit, MAX_DEAD_REPLAY);
+    const where: Prisma.DeliveryWhereInput = {
+      endpointId,
+      endpoint: { projectId },
+      status: "dead",
+    };
+
+    const matched = await this.db.delivery.count({ where });
+    const willReplay = Math.min(matched, limit);
+
+    if (opts.dryRun || willReplay === 0) {
+      return { matched, limit, willReplay, dryRun: opts.dryRun, replayId: null, deliveryIds: [] };
+    }
+
+    const rows = await this.db.delivery.findMany({
+      where,
+      select: { id: true, eventId: true, endpointId: true },
+      orderBy: { createdAt: "asc" },
+      take: willReplay,
+    });
+    const result = await this.createReplay(rows, projectId, actorId, meta);
+    return {
+      matched,
+      limit,
+      willReplay: rows.length,
+      dryRun: false,
+      replayId: result.replayId,
+      deliveryIds: result.deliveryIds,
+    };
+  }
+
+  /** Replay every delivery for an endpoint created in [from, to]. Hard-capped. */
+  async replayRange(
+    projectId: string,
+    endpointId: string,
+    from: Date,
+    to: Date,
+    actorId: string,
+    meta: RequestMeta,
+  ): Promise<ReplayResult> {
+    const rows = await this.db.delivery.findMany({
+      where: {
+        endpoint: { id: endpointId, projectId },
+        status: "dead",
+        createdAt: { gte: from, lte: to },
+      },
+      select: { id: true, eventId: true, endpointId: true },
+      take: MAX_RANGE_REPLAY + 1,
+    });
+    if (rows.length > MAX_RANGE_REPLAY) {
+      throw new AppError(
+        422,
+        "replay_range_too_large",
+        `Range exceeds ${String(MAX_RANGE_REPLAY)} deliveries`,
+      );
+    }
+    if (rows.length === 0) throw new NotFoundError("No deliveries in range");
     return this.createReplay(rows, projectId, actorId, meta);
   }
 
@@ -98,34 +187,5 @@ export class ReplayService {
     });
 
     return { replayId, deliveryIds: created.map((c) => c.id) };
-  }
-
-  /** Replay every delivery for an endpoint created in [from, to]. Hard-capped. */
-  async replayRange(
-    projectId: string,
-    endpointId: string,
-    from: Date,
-    to: Date,
-    actorId: string,
-    meta: RequestMeta,
-  ): Promise<ReplayResult> {
-    const rows = await this.db.delivery.findMany({
-      where: {
-        endpoint: { id: endpointId, projectId },
-        status: "dead",
-        createdAt: { gte: from, lte: to },
-      },
-      select: { id: true, eventId: true, endpointId: true },
-      take: MAX_RANGE_REPLAY + 1,
-    });
-    if (rows.length > MAX_RANGE_REPLAY) {
-      throw new AppError(
-        422,
-        "replay_range_too_large",
-        `Range exceeds ${String(MAX_RANGE_REPLAY)} deliveries`,
-      );
-    }
-    if (rows.length === 0) throw new NotFoundError("No deliveries in range");
-    return this.createReplay(rows, projectId, actorId, meta);
   }
 }

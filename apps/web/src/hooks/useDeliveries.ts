@@ -5,11 +5,12 @@ import type { DeliveryFilters } from "../api/deliveries";
 export type DeliveryFilterInput = Omit<DeliveryFilters, "cursor">;
 
 export function useDeliveries(projectId: string, filters: DeliveryFilterInput) {
-  // Stable key: drop empty values so identical filters always hash identically.
   const key = {
     status: filters.status ?? null,
     eventId: filters.eventId ?? null,
     endpointId: filters.endpointId ?? null,
+    from: filters.from ?? null,
+    to: filters.to ?? null,
   };
 
   return useInfiniteQuery({
@@ -34,13 +35,16 @@ export function useAttempts(projectId: string, deliveryId: string | null) {
       return deliveries.listAttempts(projectId, deliveryId);
     },
     enabled: deliveryId !== null,
+    refetchInterval: 5_000,
   });
 }
 
 export function useReplay(projectId: string) {
   const qc = useQueryClient();
-  const invalidate = () =>
-    qc.invalidateQueries({ queryKey: ["projects", projectId, "deliveries"] });
+  const invalidate = () => {
+    void qc.invalidateQueries({ queryKey: ["projects", projectId, "deliveries"] });
+    void qc.invalidateQueries({ queryKey: ["projects", projectId, "event-deliveries"] });
+  };
 
   const replayOne = useMutation({
     mutationFn: (deliveryId: string) => deliveries.replayDelivery(projectId, deliveryId),
@@ -52,5 +56,16 @@ export function useReplay(projectId: string) {
     onSuccess: invalidate,
   });
 
-  return { replayOne, replayEvent };
+  const replayDeadPreview = useMutation({
+    mutationFn: (endpointId: string) =>
+      deliveries.replayDeadForEndpoint(projectId, endpointId, { dryRun: true }),
+  });
+
+  const replayDeadRun = useMutation({
+    mutationFn: (endpointId: string) =>
+      deliveries.replayDeadForEndpoint(projectId, endpointId, { dryRun: false }),
+    onSuccess: invalidate,
+  });
+
+  return { replayOne, replayEvent, replayDeadPreview, replayDeadRun };
 }

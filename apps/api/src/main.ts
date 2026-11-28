@@ -115,6 +115,7 @@ async function main(): Promise<void> {
     events,
     replay,
     deliveries,
+    audit,
     metrics,
   });
   const server = app.listen(env.PORT, () => {

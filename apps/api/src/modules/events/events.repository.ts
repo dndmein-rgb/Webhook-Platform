@@ -15,6 +15,12 @@ export interface NewEvent {
   idempotencyKey: string;
 }
 
+export interface EventFilter {
+  type?: string | undefined;
+  from?: Date | undefined;
+  to?: Date | undefined;
+}
+
 export class EventsRepository {
   constructor(private readonly db: DbClient) {}
 
@@ -24,10 +30,6 @@ export class EventsRepository {
     });
   }
 
-  /**
-   * Inserts the event and its outbox row in one transaction.
-   * Returns null if a concurrent request with the same key won the unique index.
-   */
   async createWithOutbox(
     data: NewEvent,
     publish: (tx: TxClient, eventId: string) => Promise<void>,
@@ -44,21 +46,34 @@ export class EventsRepository {
     }
   }
 
-  /** Keyset pagination on (createdAt, id). Matches the deliveries index ordering. */
+  /** Keyset pagination on (createdAt, id) with optional type prefix and date range. */
   listByProject(
     projectId: string,
     limit: number,
     cursor: { createdAt: Date; id: string } | null,
+    f: EventFilter = {},
   ): Promise<Event[]> {
+    const range: Prisma.DateTimeFilter | undefined =
+      f.from || f.to
+        ? {
+            ...(f.from ? { gte: f.from } : {}),
+            ...(f.to ? { lte: f.to } : {}),
+          }
+        : undefined;
+
     return this.db.event.findMany({
       where: {
         projectId,
-        ...(cursor && {
-          OR: [
-            { createdAt: { lt: cursor.createdAt } },
-            { createdAt: cursor.createdAt, id: { lt: cursor.id } },
-          ],
-        }),
+        ...(f.type ? { type: { startsWith: f.type } } : {}),
+        ...(range ? { createdAt: range } : {}),
+        ...(cursor
+          ? {
+              OR: [
+                { createdAt: { lt: cursor.createdAt } },
+                { createdAt: cursor.createdAt, id: { lt: cursor.id } },
+              ],
+            }
+          : {}),
       },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: limit,

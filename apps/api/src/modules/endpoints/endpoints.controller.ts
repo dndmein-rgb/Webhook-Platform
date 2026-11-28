@@ -16,6 +16,8 @@ const dto = (e: Endpoint) => ({
   eventTypes: e.eventTypes,
   timeoutMs: e.timeoutMs,
   rateLimitPerMin: e.rateLimitPerMin,
+  consecutiveFailures: e.consecutiveFailures,
+  pausedUntil: e.pausedUntil,
   createdAt: e.createdAt,
   updatedAt: e.updatedAt,
 });
@@ -42,8 +44,12 @@ export function createEndpointsController(service: EndpointsService) {
 
     get: async (req: Request, res: Response) => {
       const { endpointId } = parse(endpointParamsSchema, req.params);
-      const endpoint = await service.get(requireProject(req).id, endpointId);
-      res.json(dto(endpoint));
+      res.json(dto(await service.get(requireProject(req).id, endpointId)));
+    },
+
+    health: async (req: Request, res: Response) => {
+      const { endpointId } = parse(endpointParamsSchema, req.params);
+      res.json(await service.health(requireProject(req).id, endpointId));
     },
 
     update: async (req: Request, res: Response) => {
@@ -61,24 +67,18 @@ export function createEndpointsController(service: EndpointsService) {
 
     pause: async (req: Request, res: Response) => {
       const { endpointId } = parse(endpointParamsSchema, req.params);
-      const endpoint = await service.pause(
-        requireProject(req).id,
-        endpointId,
-        requireUserId(req),
-        meta(req),
+      res.json(
+        dto(await service.pause(requireProject(req).id, endpointId, requireUserId(req), meta(req))),
       );
-      res.json(dto(endpoint));
     },
 
     resume: async (req: Request, res: Response) => {
       const { endpointId } = parse(endpointParamsSchema, req.params);
-      const endpoint = await service.resume(
-        requireProject(req).id,
-        endpointId,
-        requireUserId(req),
-        meta(req),
+      res.json(
+        dto(
+          await service.resume(requireProject(req).id, endpointId, requireUserId(req), meta(req)),
+        ),
       );
-      res.json(dto(endpoint));
     },
 
     remove: async (req: Request, res: Response) => {
@@ -99,6 +99,7 @@ export function createEndpointsController(service: EndpointsService) {
         secretVersion: rotated.secretVersion,
         signingSecret: rotated.signingSecret,
         previousSecretExpiresAt: rotated.previousSecretExpiresAt,
+        graceHours: rotated.graceHours,
       });
     },
   };
