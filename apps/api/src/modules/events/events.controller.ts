@@ -1,7 +1,7 @@
 import type { Request, Response } from "express";
 import type { Event } from "@whk/db";
 import { AppError } from "../../lib/errors.js";
-import { parse, requireApiKey, requireProject } from "../../lib/request.js";
+import { parse, requireApiKey, requireProject, requireUserId } from "../../lib/request.js";
 import {
   createEventBodySchema,
   eventParamsSchema,
@@ -33,6 +33,28 @@ export function createEventsController(service: EventsService) {
         .status(result.replayed ? 200 : 202)
         .set("Idempotent-Replayed", String(result.replayed))
         .json(dto(result.event));
+    },
+
+    /**
+     * Sends a `test.ping` event through the normal pipeline so a new user can watch
+     * a real delivery reach their endpoint without writing any code.
+     */
+    sendTest: async (req: Request, res: Response) => {
+      const project = requireProject(req);
+      const userId = requireUserId(req);
+      const key = `test-${userId}-${String(Date.now())}`;
+
+      const result = await service.ingest(
+        project.id,
+        null,
+        {
+          type: "test.ping",
+          payload: { message: "Hello from the webhook platform", sentAt: new Date().toISOString() },
+        },
+        key,
+        { actorId: userId },
+      );
+      res.status(202).json(dto(result.event));
     },
 
     list: async (req: Request, res: Response) => {

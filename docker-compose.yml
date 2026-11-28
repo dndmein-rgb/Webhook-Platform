@@ -32,7 +32,7 @@ services:
       context: .
       dockerfile: apps/mock-receiver/Dockerfile
     environment:
-      NODE_ENV: production
+      NODE_ENV: development
       PORT: "4000"
     ports:
       - "4000:4000"
@@ -90,7 +90,9 @@ services:
       dockerfile: apps/api/Dockerfile
     env_file: .env.compose
     environment:
-      NODE_ENV: production
+      # Local stack only: lets the API deliver to the private mock-receiver.
+      # Production images must run with NODE_ENV=production and strict endpoint flags.
+      NODE_ENV: development
       PORT: "3000"
     ports:
       - "3000:3000"
@@ -111,7 +113,7 @@ services:
       dockerfile: apps/worker/Dockerfile
     env_file: .env.compose
     environment:
-      NODE_ENV: production
+      NODE_ENV: development
       METRICS_PORT: "9464"
     deploy:
       replicas: 1

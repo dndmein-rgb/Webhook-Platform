@@ -1,5 +1,4 @@
-
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import { ApiError } from "../api/client";
 import type { DeliveryFilters } from "../api/deliveries";
@@ -9,23 +8,18 @@ import Drawer from "../components/Drawer";
 import ErrorBox from "../components/ErrorBox";
 import { inputClass } from "../components/FormField";
 import StatusBadge from "../components/StatusBadge";
+import EmptyState from "../components/EmptyState";
 import { useAttempts, useDeliveries, useReplay } from "../hooks/useDeliveries";
 import DeliveryAttemptsView from "./DeliveryAttemptsView";
 
-const STATUSES: ("" | DeliveryStatus)[] = [
-  "",
-  "pending",
-  "in_flight",
-  "succeeded",
-  "dead",
-];
+const STATUSES: ("" | DeliveryStatus)[] = ["", "pending", "in_flight", "succeeded", "dead"];
 
 function errorText(err: unknown): string | null {
   if (!err) return null;
-
-  return err instanceof ApiError || err instanceof Error
-    ? err.message
-    : "Something went wrong";
+  if (err instanceof ApiError) {
+    return err.isNetwork ? err.message : `${err.message} (${String(err.status)})`;
+  }
+  return err instanceof Error ? err.message : "Something went wrong";
 }
 
 export default function DeliveriesPage() {
@@ -36,54 +30,59 @@ export default function DeliveriesPage() {
   const [endpointId, setEndpointId] = useState("");
   const [selected, setSelected] = useState<Delivery | null>(null);
 
-  const trimmedEventId = eventId.trim();
-  const trimmedEndpointId = endpointId.trim();
+  const filters = useMemo<Omit<DeliveryFilters, "cursor">>(
+    () => ({
+      ...(status !== "" ? { status } : {}),
+      ...(eventId.trim() !== "" ? { eventId: eventId.trim() } : {}),
+      ...(endpointId.trim() !== "" ? { endpointId: endpointId.trim() } : {}),
+    }),
+    [status, eventId, endpointId],
+  );
 
-  const filters: Omit<DeliveryFilters, "cursor"> = {
-    ...(status !== "" ? { status } : {}),
-    ...(trimmedEventId !== "" ? { eventId: trimmedEventId } : {}),
-    ...(trimmedEndpointId !== "" ? { endpointId: trimmedEndpointId } : {}),
-  };
-
-  const {
-    data,
-    isLoading,
-    error,
-    hasNextPage,
-    fetchNextPage,
-    isFetchingNextPage,
-  } = useDeliveries(projectId, filters);
-
+  const { data, isLoading, error, hasNextPage, fetchNextPage, isFetchingNextPage, refetch } =
+    useDeliveries(projectId, filters);
   const { replayOne, replayEvent } = useReplay(projectId);
   const attempts = useAttempts(projectId, selected?.id ?? null);
 
-  const rows = data?.pages.flatMap((page) => page.data) ?? [];
+  const rows = data?.pages.flatMap((p) => p.data) ?? [];
   const actionError = errorText(replayOne.error ?? replayEvent.error);
+  const listError = errorText(error);
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold">Deliveries</h1>
-        <p className="text-sm text-muted">
-          Every attempt to send an event to an endpoint.
-        </p>
-      </div>
-
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
-        <select
-          value={status}
-          onChange={(e) => {
-            setStatus(e.target.value as "" | DeliveryStatus);
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">Deliveries</h1>
+          <p className="mt-1 text-sm text-muted">Every attempt to send an event to an endpoint.</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            void refetch();
           }}
-          className={inputClass}
-          aria-label="Status"
+          className="rounded-md border border-border px-3 py-2 text-sm text-muted hover:bg-border/40 hover:text-white"
         >
-          {STATUSES.map((s) => (
-            <option key={s || "all"} value={s}>
-              {s === "" ? "All statuses" : s.replace("_", " ")}
-            </option>
-          ))}
-        </select>
+          Refresh
+        </button>
+      </header>
+
+      <div className="grid grid-cols-1 gap-3 rounded-xl border border-border bg-panel p-4 md:grid-cols-[180px_1fr_1fr_auto]">
+        <label className="block">
+          <span className="sr-only">Status</span>
+          <select
+            value={status}
+            onChange={(e) => {
+              setStatus(e.target.value as "" | DeliveryStatus);
+            }}
+            className={inputClass}
+          >
+            {STATUSES.map((s) => (
+              <option key={s || "all"} value={s}>
+                {s === "" ? "All statuses" : s.replace("_", " ")}
+              </option>
+            ))}
+          </select>
+        </label>
 
         <input
           value={eventId}
@@ -103,85 +102,80 @@ export default function DeliveriesPage() {
           className={`${inputClass} font-mono text-xs`}
         />
 
-        {trimmedEventId !== "" && (
+        {eventId.trim() !== "" && (
           <button
+            type="button"
             onClick={() => {
-              replayEvent.mutate(trimmedEventId);
+              replayEvent.mutate(eventId.trim());
             }}
             disabled={replayEvent.isPending}
-            className="rounded-md border border-border px-3 py-2 text-sm hover:bg-border/50 disabled:opacity-50"
+            className="rounded-md bg-accent px-3 py-2 text-sm font-medium text-white hover:bg-accent/90 disabled:opacity-50"
           >
-            {replayEvent.isPending ? "Replaying…" : "Replay this event"}
+            {replayEvent.isPending ? "Replaying…" : "Replay event"}
           </button>
         )}
       </div>
 
-      <ErrorBox message={errorText(error) ?? actionError} />
+      <ErrorBox message={listError ?? actionError} />
 
       {isLoading ? (
-        <p className="text-muted">Loading deliveries…</p>
-      ) : rows.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-border p-10 text-center text-muted">
-          No deliveries match these filters.
+        <div className="space-y-2">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="h-12 animate-pulse rounded-lg bg-panel" />
+          ))}
         </div>
+      ) : rows.length === 0 ? (
+        <EmptyState
+          title="No deliveries match"
+          body="Send an event to an endpoint to see deliveries here, or clear the filters."
+        />
       ) : (
         <>
           <div className="overflow-x-auto rounded-xl border border-border bg-panel">
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-border text-muted">
+              <thead className="border-b border-border text-xs uppercase tracking-wide text-muted">
                 <tr>
                   <th className="px-4 py-3 font-medium">Status</th>
                   <th className="px-4 py-3 font-medium">Attempts</th>
                   <th className="px-4 py-3 font-medium">Reason</th>
                   <th className="px-4 py-3 font-medium">Event</th>
                   <th className="px-4 py-3 font-medium">Created</th>
-                  <th className="px-4 py-3 text-right font-medium">
-                    Actions
-                  </th>
+                  <th className="px-4 py-3 text-right font-medium">Actions</th>
                 </tr>
               </thead>
-
               <tbody className="divide-y divide-border">
                 {rows.map((d) => (
-                  <tr key={d.id} className="hover:bg-border/30">
+                  <tr key={d.id} className="transition hover:bg-border/30">
                     <td className="px-4 py-3">
                       <button
+                        type="button"
                         onClick={() => {
                           setSelected(d);
                         }}
-                        className="text-left"
+                        className="rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                       >
                         <StatusBadge status={d.status} />
                       </button>
                     </td>
-
-                    <td className="px-4 py-3 text-muted">
-                      {d.attemptCount}
-                    </td>
-
+                    <td className="px-4 py-3 tabular-nums text-muted">{d.attemptCount}</td>
                     <td className="px-4 py-3 text-muted">
                       {d.deadReason ?? (d.replayOfId ? "replay" : "—")}
                     </td>
-
                     <td className="px-4 py-3 font-mono text-xs text-muted">
                       {d.eventId.slice(0, 12)}…
                     </td>
-
-                    <td className="px-4 py-3 text-muted">
-                      {new Date(d.createdAt).toLocaleString()}
-                    </td>
-
+                    <td className="px-4 py-3 text-muted">{new Date(d.createdAt).toLocaleString()}</td>
                     <td className="px-4 py-3 text-right">
                       <div className="flex justify-end gap-1">
                         <button
+                          type="button"
                           onClick={() => {
                             setSelected(d);
                           }}
-                          className="rounded-md px-3 py-1.5 text-sm hover:bg-border/50"
+                          className="rounded-md px-3 py-1.5 text-sm text-muted hover:bg-border/50 hover:text-white"
                         >
                           Inspect
                         </button>
-
                         {d.status === "dead" && (
                           <ConfirmButton
                             label="Replay"
@@ -203,11 +197,12 @@ export default function DeliveriesPage() {
           {hasNextPage && (
             <div className="flex justify-center">
               <button
+                type="button"
                 onClick={() => {
                   void fetchNextPage();
                 }}
                 disabled={isFetchingNextPage}
-                className="rounded-md border border-border px-4 py-2 text-sm hover:bg-border/50 disabled:opacity-50"
+                className="rounded-md border border-border px-4 py-2 text-sm hover:bg-border/40 disabled:opacity-50"
               >
                 {isFetchingNextPage ? "Loading…" : "Load more"}
               </button>

@@ -6,9 +6,9 @@ export function createProjectsRouter(o: {
   authenticate: RequestHandler;
   requireOwner: RequestHandler;
 }): Router {
+  // Auth is applied per route on purpose. A router-wide `router.use(authenticate)`
+  // would also gate nested routes such as /v1/projects/:id/events, which must accept API keys.
   const router = Router();
-
-  router.use(o.authenticate);
 
   router.post("/", o.authenticate, o.controller.create);
   router.get("/", o.authenticate, o.controller.list);

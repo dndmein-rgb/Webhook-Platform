@@ -4,6 +4,7 @@ import { AuthProvider } from "./auth/AuthContext";
 import RequireAuth from "./auth/RequireAuth";
 import Layout from "./components/Layout";
 import ApiKeysPage from "./pages/ApiKeysPage";
+import ConnectPage from "./pages/ConnectPage";
 import DeliveriesPage from "./pages/DeliveriesPage";
 import EndpointsPage from "./pages/EndpointsPage";
 import EventDetailPage from "./pages/EventDetailPage";
@@ -36,6 +37,7 @@ export default function App() {
 
                 <Route path="/projects/:projectId" element={<ProjectLayout />}>
                   <Route index element={<ProjectOverview />} />
+                  <Route path="connect" element={<ConnectPage />} />
                   <Route path="endpoints" element={<EndpointsPage />} />
                   <Route path="api-keys" element={<ApiKeysPage />} />
                   <Route path="events" element={<EventsPage />} />

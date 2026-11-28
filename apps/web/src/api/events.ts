@@ -1,4 +1,4 @@
-import { api, buildQuery } from "./client";
+import { api, buildQuery, ApiError } from "./client";
 import type { EventRecord, Page } from "./types";
 
 export function listEvents(projectId: string, cursor?: string): Promise<Page<EventRecord>> {
@@ -11,36 +11,39 @@ export function getEvent(projectId: string, eventId: string): Promise<EventRecor
   return api<EventRecord>(`/v1/projects/${projectId}/events/${eventId}`);
 }
 
-/**
- * Ingest uses an API key, not the user session. The request is anonymous from the
- * session's point of view, so the key is passed explicitly.
- */
+/** Sends a test.ping through the real pipeline, authenticated as the signed-in user. */
+export function sendTestEvent(projectId: string): Promise<EventRecord> {
+  return api<EventRecord>(`/v1/projects/${projectId}/events/test`, { method: "POST" });
+}
+
+/** Ingest authenticates with an API key, not the user session. */
 export async function sendEvent(
   projectId: string,
   apiKey: string,
   input: { type: string; payload: unknown; idempotencyKey: string },
 ): Promise<{ result: EventRecord; replayed: boolean }> {
-  const res = await fetch(`/v1/projects/${projectId}/events`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      authorization: `Bearer ${apiKey}`,
-      "idempotency-key": input.idempotencyKey,
-    },
-    body: JSON.stringify({
-      type: input.type,
-      payload: input.payload,
-    }),
-  });
+  let res: Response;
+  try {
+    res = await fetch(`/v1/projects/${projectId}/events`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${apiKey}`,
+        "idempotency-key": input.idempotencyKey,
+      },
+      body: JSON.stringify({ type: input.type, payload: input.payload }),
+    });
+  } catch {
+    throw new ApiError(0, "network_error", "Cannot reach the API to send the event.");
+  }
 
-  const body: unknown = await res.json();
+  const body: unknown = await res.json().catch(() => undefined);
 
   if (!res.ok) {
     const msg =
-      (body as { error?: { message?: string } }).error?.message ??
+      (body as { error?: { message?: string } } | undefined)?.error?.message ??
       `Request failed (${String(res.status)})`;
-
-    throw new Error(msg);
+    throw new ApiError(res.status, "http_error", msg);
   }
 
   return {

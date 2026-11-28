@@ -50,7 +50,7 @@ async function main(): Promise<void> {
   const logger = createLogger({
     service: "worker",
     level: env.LOG_LEVEL,
-    pretty: env.NODE_ENV === "development",
+    pretty: process.env.LOG_PRETTY === "true",
   });
 
   // Tracing before any role starts, so every span the processor creates is exported.

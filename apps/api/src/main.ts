@@ -33,7 +33,7 @@ async function main(): Promise<void> {
   const logger = createLogger({
     service: "api",
     level: env.LOG_LEVEL,
-    pretty: env.NODE_ENV === "development",
+    pretty: process.env.LOG_PRETTY === "true",
   });
 
   const prisma = createPrismaClient(env.DATABASE_URL);

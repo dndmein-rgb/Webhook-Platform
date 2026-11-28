@@ -14,4 +14,4 @@ COPY --from=build /out ./
 COPY --from=build /repo/packages/db/prisma ./prisma
 COPY --from=build /repo/packages/db/prisma.config.ts ./prisma.config.ts
 USER node
-CMD ["npx", "prisma", "migrate", "deploy"]
+CMD ["./node_modules/.bin/prisma", "migrate", "deploy"]

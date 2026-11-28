@@ -8,6 +8,6 @@ export default defineConfig({
   outDir: "dist",
   clean: true,
   sourcemap: true,
-  // Internal packages are TS source: inline them. Third-party deps stay external.
   noExternal: [/^@whk\//],
+  external: [/^[^./@]/, /^@(?!whk\/)/],
 });

@@ -1,5 +1,11 @@
 import type { ApiErrorBody } from "./types";
 
+/**
+ * Empty string = same origin (the Vite proxy in dev and preview).
+ * Set VITE_API_URL to call a separate API host directly.
+ */
+const BASE = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/+$/, "") ?? "";
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -10,22 +16,23 @@ export class ApiError extends Error {
     super(message);
     this.name = "ApiError";
   }
+
+  /** True when the request never reached the API (offline, DNS, CORS, proxy down). */
+  get isNetwork(): boolean {
+    return this.status === 0;
+  }
 }
 
 type Listener = (token: string | null) => void;
 
-/**
- * The access token lives only in this module's memory. It is never written to
- * localStorage or sessionStorage, so an XSS payload cannot read it from storage.
- */
 let accessToken: string | null = null;
 const listeners = new Set<Listener>();
 let onSessionLost: (() => void) | null = null;
 
 export function setAccessToken(token: string | null): void {
   accessToken = token;
-  listeners.forEach((listener) => {
-    listener(token);
+  listeners.forEach((l) => {
+    l(token);
   });
 }
 
@@ -44,14 +51,12 @@ export function setSessionLostHandler(handler: () => void): void {
   onSessionLost = handler;
 }
 
-// Single in-flight refresh. Many parallel 401s must trigger one refresh call,
-// otherwise the server's reuse detection would revoke the whole family.
 let refreshing: Promise<string | null> | null = null;
 
 export function refreshAccessToken(): Promise<string | null> {
   refreshing ??= (async () => {
     try {
-      const res = await fetch("/v1/auth/refresh", {
+      const res = await fetch(`${BASE}/v1/auth/refresh`, {
         method: "POST",
         credentials: "include",
       });
@@ -75,8 +80,8 @@ export function refreshAccessToken(): Promise<string | null> {
 interface RequestOptions {
   method?: "GET" | "POST" | "PATCH" | "DELETE";
   body?: unknown;
-  /** Skip auth and the refresh retry. Used for login, register and refresh itself. */
   anonymous?: boolean;
+  headers?: Record<string, string>;
 }
 
 async function rawFetch(
@@ -84,17 +89,11 @@ async function rawFetch(
   opts: RequestOptions,
   token: string | null,
 ): Promise<Response> {
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { ...opts.headers };
+  if (opts.body !== undefined) headers["content-type"] = "application/json";
+  if (token && !opts.anonymous) headers.authorization = `Bearer ${token}`;
 
-  if (opts.body !== undefined) {
-    headers["content-type"] = "application/json";
-  }
-
-  if (token && !opts.anonymous) {
-    headers.authorization = `Bearer ${token}`;
-  }
-
-  return fetch(path, {
+  return fetch(`${BASE}${path}`, {
     method: opts.method ?? "GET",
     headers,
     credentials: "include",
@@ -107,7 +106,7 @@ async function parseError(res: Response): Promise<ApiError> {
   try {
     body = (await res.json()) as ApiErrorBody;
   } catch {
-    // non-JSON error body
+    // non-JSON body
   }
   return new ApiError(
     res.status,
@@ -117,20 +116,33 @@ async function parseError(res: Response): Promise<ApiError> {
   );
 }
 
-/**
- * Authenticated JSON request. On 401 it refreshes once and retries once.
- * If the refresh fails, the session-lost handler runs and the 401 is thrown.
- */
+function networkError(): ApiError {
+  return new ApiError(
+    0,
+    "network_error",
+    "Cannot reach the API. Check that the API container is running on port 3000.",
+  );
+}
+
+/** Authenticated JSON request. Refreshes once on 401, then retries. */
 export async function api<T>(path: string, opts: RequestOptions = {}): Promise<T> {
-  let res = await rawFetch(path, opts, accessToken);
+  let res: Response;
+  try {
+    res = await rawFetch(path, opts, accessToken);
+  } catch {
+    throw networkError();
+  }
 
   if (res.status === 401 && !opts.anonymous) {
     const fresh = await refreshAccessToken();
-    if (fresh) {
-      res = await rawFetch(path, opts, fresh);
-    } else {
+    if (!fresh) {
       onSessionLost?.();
       throw await parseError(res);
+    }
+    try {
+      res = await rawFetch(path, opts, fresh);
+    } catch {
+      throw networkError();
     }
   }
 

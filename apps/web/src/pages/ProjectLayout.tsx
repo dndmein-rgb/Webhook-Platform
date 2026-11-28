@@ -6,7 +6,7 @@ import { ApiError } from "../api/client";
 const sectionLink = ({ isActive }: { isActive: boolean }) =>
   [
     "block rounded-md px-3 py-2 text-sm transition",
-    isActive ? "bg-accent/15 text-accent" : "text-muted hover:bg-border/50 hover:text-white",
+    isActive ? "bg-accent/15 text-accent" : "text-muted hover:bg-border/40 hover:text-white",
   ].join(" ");
 
 export default function ProjectLayout() {
@@ -25,10 +25,13 @@ export default function ProjectLayout() {
     <div className="flex gap-8">
       <aside className="w-52 shrink-0">
         <div className="mb-4">
-          <div className="truncate text-xs uppercase tracking-wide text-muted">Project</div>
+          <div className="text-xs uppercase tracking-wide text-muted">Project</div>
           <div className="truncate font-semibold">{project.name}</div>
         </div>
         <nav className="flex flex-col gap-1">
+          <NavLink to={`${base}/connect`} className={sectionLink}>
+            Connect
+          </NavLink>
           <NavLink to={base} end className={sectionLink}>
             Overview
           </NavLink>

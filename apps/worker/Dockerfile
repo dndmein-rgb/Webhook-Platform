@@ -1,18 +1,19 @@
 FROM node:22-alpine AS build
 ENV HUSKY=0
+ENV DATABASE_URL=postgresql://build:build@localhost:5432/build
 RUN corepack enable
 WORKDIR /repo
 COPY . .
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
     pnpm install --frozen-lockfile
+RUN pnpm --filter @whk/db generate
 RUN pnpm --filter @whk/worker build
-RUN pnpm --filter @whk/worker deploy --prod /out
 
 FROM node:22-alpine AS runtime
+# Default is production. docker-compose overrides this for the local stack.
 ENV NODE_ENV=production
-WORKDIR /app
-COPY --from=build --chown=node:node /out/node_modules ./node_modules
-COPY --from=build --chown=node:node /out/package.json ./package.json
-COPY --from=build --chown=node:node /repo/apps/worker/dist ./dist
+WORKDIR /repo
+COPY --from=build --chown=node:node /repo ./
+WORKDIR /repo/apps/worker
 USER node
 CMD ["node", "dist/main.js", "--role=all"]

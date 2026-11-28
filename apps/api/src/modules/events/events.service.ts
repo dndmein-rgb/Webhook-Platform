@@ -1,17 +1,22 @@
 import { hashPayload } from "@whk/domain";
 import type { Event, Prisma } from "@whk/db";
 import type { PostgresOutboxBus } from "@whk/event-bus";
+import { captureTraceContext } from "@whk/observability";
 import { AppError } from "../../lib/errors.js";
+import { decodeCursor, encodeCursor } from "../../lib/cursor.js";
 import type { AuditService } from "../audit/audit.service.js";
 import type { EventsRepository } from "./events.repository.js";
-import { captureTraceContext } from "@whk/observability";
-import { decodeCursor, encodeCursor } from "../../lib/cursor.js";
 
 export const MAX_PAYLOAD_BYTES = 256 * 1024;
 
 export interface IngestResult {
   event: Event;
   replayed: boolean;
+}
+
+export interface IngestActor {
+  /** Set for test events sent from the dashboard. */
+  actorId: string;
 }
 
 export class EventsService {
@@ -23,9 +28,10 @@ export class EventsService {
 
   async ingest(
     projectId: string,
-    apiKeyId: string,
+    apiKeyId: string | null,
     input: { type: string; payload: unknown },
     idempotencyKey: string,
+    actor?: IngestActor,
   ): Promise<IngestResult> {
     const serialized = JSON.stringify(input.payload);
     if (Buffer.byteLength(serialized, "utf8") > MAX_PAYLOAD_BYTES) {
@@ -52,17 +58,16 @@ export class EventsService {
 
     if (created) {
       await this.audit.record({
-        actorType: "api_key",
-        actorId: apiKeyId,
+        actorType: actor ? "user" : "api_key",
+        actorId: actor?.actorId ?? apiKeyId ?? undefined,
         projectId,
-        action: "event.ingest",
+        action: actor ? "event.test" : "event.ingest",
         resource: "event",
         resourceId: created.id,
       });
       return { event: created, replayed: false };
     }
 
-    // Lost the race to a concurrent identical request: read the winner.
     const winner = await this.repo.findByIdempotencyKey(projectId, idempotencyKey);
     if (!winner) throw new AppError(409, "conflict", "Concurrent ingest conflict; retry");
     return this.resolveReplay(winner, payloadHash);
@@ -81,7 +86,6 @@ export class EventsService {
 
   async list(projectId: string, cursorRaw: string | undefined, limit: number) {
     const c = decodeCursor(cursorRaw);
-    // Fetch one extra row to learn whether another page exists without a COUNT query.
     const rows = await this.repo.listByProject(
       projectId,
       limit + 1,

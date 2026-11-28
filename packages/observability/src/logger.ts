@@ -4,7 +4,10 @@ import { getContext } from "./context";
 export interface CreateLoggerOptions {
   service: string;
   level: string;
-  /** pino-pretty transport. Dev only: never use in the bundled/production image. */
+  /**
+   * Human-readable output. Requires pino-pretty to be installed.
+   * Off by default; enable only for local terminal use outside containers.
+   */
   pretty?: boolean;
   /** Injectable for tests. */
   destination?: DestinationStream;
@@ -17,7 +20,7 @@ export function createLogger(opts: CreateLoggerOptions): Logger {
     level: opts.level,
     base: { service: opts.service },
     timestamp: pino.stdTimeFunctions.isoTime,
-    // Every log line inside a request/job carries its context (requestId now, traceId in Phase 7).
+    // Every log line inside a request or job carries its context.
     mixin: () => ({ ...getContext() }),
     redact: {
       paths: [
@@ -32,6 +35,8 @@ export function createLogger(opts: CreateLoggerOptions): Logger {
     },
   };
 
+  // Only use the transport when explicitly requested and no custom destination is given.
+  // Containers never set this, so they always emit JSON.
   if (opts.pretty === true && opts.destination === undefined) {
     options.transport = {
       target: "pino-pretty",

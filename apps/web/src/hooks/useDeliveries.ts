@@ -5,14 +5,20 @@ import type { DeliveryFilters } from "../api/deliveries";
 export type DeliveryFilterInput = Omit<DeliveryFilters, "cursor">;
 
 export function useDeliveries(projectId: string, filters: DeliveryFilterInput) {
+  // Stable key: drop empty values so identical filters always hash identically.
+  const key = {
+    status: filters.status ?? null,
+    eventId: filters.eventId ?? null,
+    endpointId: filters.endpointId ?? null,
+  };
+
   return useInfiniteQuery({
-    queryKey: ["projects", projectId, "deliveries", filters],
-    queryFn: ({ pageParam }) => {
-      // Build the query without an explicit undefined cursor (exactOptionalPropertyTypes).
-      const query: DeliveryFilters =
-        pageParam !== undefined ? { ...filters, cursor: pageParam } : { ...filters };
-      return deliveries.listDeliveries(projectId, query);
-    },
+    queryKey: ["projects", projectId, "deliveries", key],
+    queryFn: ({ pageParam }) =>
+      deliveries.listDeliveries(projectId, {
+        ...filters,
+        ...(pageParam !== undefined ? { cursor: pageParam } : {}),
+      }),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     enabled: projectId.length > 0,

@@ -1,5 +1,5 @@
+import pino from "pino";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { createLogger } from "@whk/observability";
 
 const MODES = ["200", "500", "hang", "429", "410"] as const;
 type Mode = (typeof MODES)[number];
@@ -15,10 +15,9 @@ if (!Number.isInteger(port) || !Number.isInteger(retryAfterSeconds)) {
   process.exit(1);
 }
 
-const logger = createLogger({
-  service: "mock-receiver",
+const logger = pino({
   level: process.env.LOG_LEVEL ?? "info",
-  pretty: process.env.NODE_ENV !== "production",
+  base: { service: "mock-receiver" },
 });
 
 interface Received {

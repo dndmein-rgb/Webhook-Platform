@@ -1,4 +1,4 @@
-import dns from "node:dns";
+import dns, { type LookupAddress } from "node:dns";
 import { Agent, type Dispatcher } from "undici";
 import { isPublicIp } from "@whk/domain";
 
@@ -15,9 +15,12 @@ export interface SsrfAgentOptions {
 }
 
 /**
- * Undici calls this lookup for every connection. We validate each resolved address
- * before handing it to the socket, so a hostname that re-resolves to a private IP
- * between registration and delivery is rejected at connect time.
+ * undici calls this lookup for every connection. Each resolved address is validated
+ * before the socket is opened, so a hostname that re-resolves to a private IP after
+ * registration is rejected at connect time (DNS-rebinding defence).
+ *
+ * Node may request either a single address (all: false) or the full list (all: true,
+ * used by happy-eyeballs / autoSelectFamily). Both shapes must be supported.
  */
 export function createSsrfAgent(opts: SsrfAgentOptions): Dispatcher {
   return new Agent({
@@ -29,7 +32,14 @@ export function createSsrfAgent(opts: SsrfAgentOptions): Dispatcher {
             callback(err, "", 4);
             return;
           }
-          const list = Array.isArray(addresses) ? addresses : [];
+
+          const list: LookupAddress[] = Array.isArray(addresses) ? addresses : [];
+
+          if (list.length === 0) {
+            callback(new Error(`no addresses for ${hostname}`), "", 4);
+            return;
+          }
+
           if (!opts.allowPrivateNetworks) {
             const blocked = list.find((a) => !isPublicIp(a.address));
             if (blocked) {
@@ -37,9 +47,16 @@ export function createSsrfAgent(opts: SsrfAgentOptions): Dispatcher {
               return;
             }
           }
+
+          if (options.all === true) {
+            // Array form: required when Node asked for every address.
+            callback(null, list);
+            return;
+          }
+
           const first = list[0];
           if (!first) {
-            callback(new Error("no addresses"), "", 4);
+            callback(new Error(`no addresses for ${hostname}`), "", 4);
             return;
           }
           callback(null, first.address, first.family);

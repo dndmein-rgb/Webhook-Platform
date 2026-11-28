@@ -2,7 +2,7 @@ import { Router, type RequestHandler } from "express";
 import type { EventsController } from "./events.controller.js";
 
 export interface EventsRouteGuards {
-  /** Guards for list and get: user JWT plus project ownership. */
+  /** Guards for list, get and test: user JWT plus project ownership. */
   user: RequestHandler[];
   /** Guards for ingest: API key, project match, and scope. */
   ingest: RequestHandler[];
@@ -19,6 +19,7 @@ export function createEventsRouter(
   });
 
   router.post("/", ...guards.ingest, controller.ingest);
+  router.post("/test", ...guards.user, controller.sendTest);
   router.get("/", ...guards.user, controller.list);
   router.get("/:eventId", ...guards.user, controller.get);
 

@@ -245,7 +245,11 @@ Directory structure:
     │   │   ├── prisma.config.ts
     │   │   ├── tsconfig.json
     │   │   ├── prisma/
-    │   │   │   └── schema.prisma
+    │   │   │   ├── schema.prisma
+    │   │   │   └── migrations/
+    │   │   │       ├── migration_lock.toml
+    │   │   │       └── 20261126151730_init_and_index_delivery_attempts/
+    │   │   │           └── migration.sql
     │   │   └── src/
     │   │       └── index.ts
     │   ├── domain/
@@ -597,6 +601,24 @@ importers:
       '@node-rs/argon2':
         specifier: ^2.0.2
         version: 2.2.2
+      '@opentelemetry/api':
+        specifier: ^1.9.0
+        version: 1.9.0
+      '@opentelemetry/exporter-trace-otlp-http':
+        specifier: ^0.55.0
+        version: 0.55.0(@opentelemetry/api@1.9.0)
+      '@opentelemetry/sdk-trace-base':
+        specifier: ^1.28.0
+        version: 1.30.1(@opentelemetry/api@1.9.0)
+      '@opentelemetry/sdk-trace-node':
+        specifier: ^1.28.0
+        version: 1.30.1(@opentelemetry/api@1.9.0)
+      '@prisma/adapter-pg':
+        specifier: ^7.10.0
+        version: 7.10.1
+      '@prisma/client':
+        specifier: ^7.10.0
+        version: 7.10.1(prisma@7.10.1(@types/node@22.20.5)(@types/react-dom@18.3.7(@types/react@19.3.0))(@types/react@19.3.0)(magicast@0.3.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3))(typescript@5.9.3)
       '@whk/db':
         specifier: workspace:*
         version: link:../../packages/db
@@ -627,6 +649,15 @@ importers:
       jose:
         specifier: ^6.0.11
         version: 6.2.18
+      pg:
+        specifier: ^8.23.0
+        version: 8.23.1
+      pino:
+        specifier: ^9.5.0
+        version: 9.14.0
+      prom-client:
+        specifier: ^15.1.3
+        version: 15.1.3
       zod:
         specifier: ^4.1.0
         version: 4.6.7
@@ -668,9 +699,6 @@ importers:
       '@types/node':
         specifier: ^22.9.0
         version: 22.20.5
-      '@whk/observability':
-        specifier: workspace:*
-        version: link:../../packages/observability
       '@whk/tsconfig':
         specifier: workspace:*
         version: link:../../packages/tsconfig
@@ -729,12 +757,33 @@ importers:
 
   apps/worker:
     dependencies:
+      '@opentelemetry/api':
+        specifier: ^1.9.0
+        version: 1.9.0
+      '@opentelemetry/exporter-trace-otlp-http':
+        specifier: ^0.55.0
+        version: 0.55.0(@opentelemetry/api@1.9.0)
+      '@opentelemetry/sdk-trace-base':
+        specifier: ^1.28.0
+        version: 1.30.1(@opentelemetry/api@1.9.0)
+      '@opentelemetry/sdk-trace-node':
+        specifier: ^1.28.0
+        version: 1.30.1(@opentelemetry/api@1.9.0)
+      '@prisma/adapter-pg':
+        specifier: ^7.10.0
+        version: 7.10.1
+      '@prisma/client':
+        specifier: ^7.10.0
+        version: 7.10.1(prisma@7.10.1(@types/node@22.20.5)(@types/react-dom@18.3.7(@types/react@19.3.0))(@types/react@19.3.0)(magicast@0.3.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3))(typescript@5.9.3)
       '@whk/db':
         specifier: workspace:*
         version: link:../../packages/db
       '@whk/domain':
         specifier: workspace:*
         version: link:../../packages/domain
+      '@whk/observability':
+        specifier: workspace:*
+        version: link:../../packages/observability
       '@whk/queue':
         specifier: workspace:*
         version: link:../../packages/queue
@@ -744,9 +793,15 @@ importers:
       ioredis:
         specifier: ^5.4.2
         version: 5.11.1
+      pg:
+        specifier: ^8.23.0
+        version: 8.23.1
       pino:
         specifier: ^9.5.0
         version: 9.14.0
+      prom-client:
+        specifier: ^15.1.3
+        version: 15.1.3
       undici:
         specifier: ^7.0.0
         version: 7.30.2
@@ -757,9 +812,6 @@ importers:
       '@types/node':
         specifier: ^22.20.5
         version: 22.20.5
-      '@whk/observability':
-        specifier: workspace:*
-        version: link:../../packages/observability
       '@whk/tsconfig':
         specifier: workspace:*
         version: link:../../packages/tsconfig
@@ -790,10 +842,10 @@ importers:
       pg:
         specifier: ^8.23.0
         version: 8.23.1
-    devDependencies:
       prisma:
         specifier: ^7.10.0
         version: 7.10.1(@types/node@22.20.5)(@types/react-dom@18.3.7(@types/react@19.3.0))(@types/react@19.3.0)(magicast@0.3.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3)
+    devDependencies:
       typescript:
         specifier: ^5.7.2
         version: 5.9.3
@@ -8684,11 +8736,15 @@ FILE: apps/api/Dockerfile
 ================================================
 FROM node:22-alpine AS build
 ENV HUSKY=0
+# Prisma reads DATABASE_URL while generating the client. A placeholder is enough at build time.
+ENV DATABASE_URL=postgresql://build:build@localhost:5432/build
 RUN corepack enable
 WORKDIR /repo
 COPY . .
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
     pnpm install --frozen-lockfile
+# The generated Prisma client is not committed. Generate it before bundling.
+RUN pnpm --filter @whk/db generate
 RUN pnpm --filter @whk/api build
 # Production-only node_modules for this app
 RUN pnpm --filter @whk/api deploy --prod /out
@@ -8734,7 +8790,16 @@ FILE: apps/api/package.json
     "helmet": "^8.0.0",
     "ioredis": "^5.4.2",
     "jose": "^6.0.11",
-    "zod": "^4.1.0"
+    "zod": "^4.1.0",
+    "prom-client": "^15.1.3",
+    "pino": "^9.5.0",
+    "@opentelemetry/api": "^1.9.0",
+    "@opentelemetry/sdk-trace-base": "^1.28.0",
+    "@opentelemetry/sdk-trace-node": "^1.28.0",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.55.0",
+    "pg": "^8.23.0",
+    "@prisma/client": "^7.10.0",
+    "@prisma/adapter-pg": "^7.10.0"
   },
   "devDependencies": {
     "@types/cookie-parser": "^1.4.8",
@@ -8774,10 +8839,9 @@ export default defineConfig({
   outDir: "dist",
   clean: true,
   sourcemap: true,
-  // Internal packages are TS source: inline them. Third-party deps stay external.
   noExternal: [/^@whk\//],
+  external: [/^[^./@]/, /^@(?!whk\/)/],
 });
-
 
 
 ================================================
@@ -10830,17 +10894,19 @@ import { parse, requireProject } from "../../lib/request.js";
 import { deliveryParams, listDeliveriesQuery } from "./deliveries.schemas.js";
 import type { DeliveriesService } from "./deliveries.service.js";
 
+const noStore: RequestHandler = (_req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  next();
+};
+
+/** Guards are per route so they never intercept API-key ingest under /v1/projects/:id/events. */
 export function createDeliveriesRouter(
   service: DeliveriesService,
   guards: RequestHandler[],
 ): Router {
   const router = Router({ mergeParams: true });
-  router.use(...guards, (_req, res, next) => {
-    res.set("Cache-Control", "no-store");
-    next();
-  });
 
-  router.get("/deliveries", async (req, res) => {
+  router.get("/deliveries", ...guards, noStore, async (req, res) => {
     const q = parse(listDeliveriesQuery, req.query);
     const result = await service.list(
       requireProject(req).id,
@@ -10857,7 +10923,7 @@ export function createDeliveriesRouter(
     res.json(result);
   });
 
-  router.get("/deliveries/:deliveryId/attempts", async (req, res) => {
+  router.get("/deliveries/:deliveryId/attempts", ...guards, noStore, async (req, res) => {
     const { deliveryId } = parse(deliveryParams, req.params);
     const attempts = await service.attempts(requireProject(req).id, deliveryId);
     res.json({ data: attempts });
@@ -10865,7 +10931,6 @@ export function createDeliveriesRouter(
 
   return router;
 }
-
 
 
 ================================================
@@ -12019,9 +12084,9 @@ export function createProjectsRouter(o: {
   authenticate: RequestHandler;
   requireOwner: RequestHandler;
 }): Router {
+  // Auth is applied per route on purpose. A router-wide `router.use(authenticate)`
+  // would also gate nested routes such as /v1/projects/:id/events, which must accept API keys.
   const router = Router();
-
-  router.use(o.authenticate);
 
   router.post("/", o.authenticate, o.controller.create);
   router.get("/", o.authenticate, o.controller.list);
@@ -12031,7 +12096,6 @@ export function createProjectsRouter(o: {
 
   return router;
 }
-
 
 
 ================================================
@@ -12126,15 +12190,22 @@ import type { ReplayService } from "./replay.service.js";
 
 const deliveryParams = z.object({ deliveryId: z.string().min(1).max(64) });
 const eventParams = z.object({ eventId: z.string().min(1).max(64) });
+const endpointParams = z.object({ endpointId: z.string().min(1).max(64) });
+const rangeBody = z.object({ from: z.iso.datetime(), to: z.iso.datetime() });
 
+const noStore: RequestHandler = (_req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  next();
+};
+
+/**
+ * Guards are applied per route, so they only run for replay endpoints.
+ * A router-level `use()` here would intercept every nested /v1/projects/:id/* request.
+ */
 export function createReplayRouter(service: ReplayService, guards: RequestHandler[]): Router {
   const router = Router({ mergeParams: true });
-  router.use(...guards, (_req, res, next) => {
-    res.set("Cache-Control", "no-store");
-    next();
-  });
 
-  router.post("/deliveries/:deliveryId/replay", async (req, res) => {
+  router.post("/deliveries/:deliveryId/replay", ...guards, noStore, async (req, res) => {
     const { deliveryId } = parse(deliveryParams, req.params);
     const result = await service.replayDelivery(
       requireProject(req).id,
@@ -12145,7 +12216,7 @@ export function createReplayRouter(service: ReplayService, guards: RequestHandle
     res.status(202).json(result);
   });
 
-  router.post("/events/:eventId/replay", async (req, res) => {
+  router.post("/events/:eventId/replay", ...guards, noStore, async (req, res) => {
     const { eventId } = parse(eventParams, req.params);
     const result = await service.replayEvent(requireProject(req).id, eventId, requireUserId(req), {
       ip: clientIp(req),
@@ -12154,9 +12225,9 @@ export function createReplayRouter(service: ReplayService, guards: RequestHandle
     res.status(202).json(result);
   });
 
-  router.post("/endpoints/:endpointId/replay", async (req, res) => {
-    const { endpointId } = parse(z.object({ endpointId: z.string().min(1).max(64) }), req.params);
-    const q = parse(z.object({ from: z.iso.datetime(), to: z.iso.datetime() }), req.body);
+  router.post("/endpoints/:endpointId/replay", ...guards, noStore, async (req, res) => {
+    const { endpointId } = parse(endpointParams, req.params);
+    const q = parse(rangeBody, req.body);
     const result = await service.replayRange(
       requireProject(req).id,
       endpointId,
@@ -12170,7 +12241,6 @@ export function createReplayRouter(service: ReplayService, guards: RequestHandle
 
   return router;
 }
-
 
 
 ================================================
@@ -13091,7 +13161,6 @@ FILE: apps/mock-receiver/package.json
   },
   "devDependencies": {
     "@types/node": "^22.9.0",
-    "@whk/observability": "workspace:*",
     "@whk/tsconfig": "workspace:*",
     "tsup": "^8.3.5",
     "tsx": "^4.19.2",
@@ -13125,9 +13194,8 @@ export default defineConfig({
   outDir: "dist",
   clean: true,
   sourcemap: true,
-  noExternal: [/^@whk\//],
+  external: ["pino"],
 });
-
 
 
 ================================================
@@ -13144,8 +13212,8 @@ export default defineConfig({
 ================================================
 FILE: apps/mock-receiver/src/main.ts
 ================================================
+import pino from "pino";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { createLogger } from "@whk/observability";
 
 const MODES = ["200", "500", "hang", "429", "410"] as const;
 type Mode = (typeof MODES)[number];
@@ -13161,10 +13229,10 @@ if (!Number.isInteger(port) || !Number.isInteger(retryAfterSeconds)) {
   process.exit(1);
 }
 
-const logger = createLogger({
-  service: "mock-receiver",
+
+const logger = pino({
   level: process.env.LOG_LEVEL ?? "info",
-  pretty: process.env.NODE_ENV !== "production",
+  base: { service: "mock-receiver" },
 });
 
 interface Received {
@@ -13474,14 +13542,22 @@ export default function App() {
 ================================================
 FILE: apps/web/src/main.tsx
 ================================================
-export default function App() {
-  return (
-    <main className="p-8">
-      <h1 className="text-xl font-semibold">Webhook Platform</h1>
-      <p className="mt-2 text-muted">Tailwind is working. Screens arrive in the next part.</p>
-    </main>
-  );
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import App from "./App";
+import "./styles.css";
+
+const rootElement = document.getElementById("root");
+
+if (!rootElement) {
+  throw new Error('Root element "#root" was not found');
 }
+
+createRoot(rootElement).render(
+  <StrictMode>
+    <App />
+  </StrictMode>,
+);
 
 
 ================================================
@@ -16581,11 +16657,13 @@ FILE: apps/worker/Dockerfile
 ================================================
 FROM node:22-alpine AS build
 ENV HUSKY=0
+ENV DATABASE_URL=postgresql://build:build@localhost:5432/build
 RUN corepack enable
 WORKDIR /repo
 COPY . .
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
     pnpm install --frozen-lockfile
+RUN pnpm --filter @whk/db generate
 RUN pnpm --filter @whk/worker build
 RUN pnpm --filter @whk/worker deploy --prod /out
 
@@ -16616,16 +16694,24 @@ FILE: apps/worker/package.json
   "dependencies": {
     "@whk/db": "workspace:*",
     "@whk/domain": "workspace:*",
+    "@whk/observability": "workspace:*",
     "@whk/queue": "workspace:*",
+    "@opentelemetry/api": "^1.9.0",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.55.0",
+    "@opentelemetry/sdk-trace-base": "^1.28.0",
+    "@opentelemetry/sdk-trace-node": "^1.28.0",
+    "@prisma/adapter-pg": "^7.10.0",
+    "@prisma/client": "^7.10.0",
     "bullmq": "^5.0.0",
     "ioredis": "^5.4.2",
+    "pg": "^8.23.0",
     "pino": "^9.5.0",
+    "prom-client": "^15.1.3",
     "undici": "^7.0.0",
     "zod": "^4.1.0"
   },
   "devDependencies": {
     "@types/node": "^22.20.5",
-    "@whk/observability": "workspace:*",
     "@whk/tsconfig": "workspace:*",
     "tsup": "^8.3.5",
     "tsx": "^4.19.2",
@@ -16633,7 +16719,6 @@ FILE: apps/worker/package.json
     "vitest": "^2.1.8"
   }
 }
-
 
 
 ================================================
@@ -16660,8 +16745,8 @@ export default defineConfig({
   clean: true,
   sourcemap: true,
   noExternal: [/^@whk\//],
+  external: [/^[^./@]/, /^@(?!whk\/)/],
 });
-
 
 
 ================================================
@@ -19423,7 +19508,7 @@ COPY --from=build /out ./
 COPY --from=build /repo/packages/db/prisma ./prisma
 COPY --from=build /repo/packages/db/prisma.config.ts ./prisma.config.ts
 USER node
-CMD ["npx", "prisma", "migrate", "deploy"]
+CMD ["./node_modules/.bin/prisma", "migrate", "deploy"]
 
 
 ================================================
@@ -19450,10 +19535,10 @@ FILE: packages/db/package.json
     "@prisma/adapter-pg": "^7.10.0",
     "@prisma/client": "^7.10.0",
     "dotenv": "^18.0.10",
-    "pg": "^8.23.0"
+    "pg": "^8.23.0",
+    "prisma": "^7.10.0"
   },
   "devDependencies": {
-    "prisma": "^7.10.0",
     "typescript": "^5.7.2"
   }
 }
@@ -19732,6 +19817,284 @@ model DeliveryAttempt {
   @@index([createdAt])
   @@map("delivery_attempts")
 }
+
+
+================================================
+FILE: packages/db/prisma/migrations/migration_lock.toml
+================================================
+# Please do not edit this file manually
+# It should be added in your version-control system (e.g., Git)
+provider = "postgresql"
+
+
+
+================================================
+FILE: packages/db/prisma/migrations/20261126151730_init_and_index_delivery_attempts/migration.sql
+================================================
+-- CreateEnum
+CREATE TYPE "endpoint_status" AS ENUM ('active', 'user_paused', 'paused', 'half_open', 'disabled');
+
+-- CreateEnum
+CREATE TYPE "outbox_status" AS ENUM ('pending', 'published', 'failed');
+
+-- CreateEnum
+CREATE TYPE "delivery_status" AS ENUM ('pending', 'in_flight', 'succeeded', 'dead');
+
+-- CreateTable
+CREATE TABLE "users" (
+    "id" TEXT NOT NULL,
+    "email" TEXT NOT NULL,
+    "password_hash" TEXT NOT NULL,
+    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updated_at" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "users_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "refresh_tokens" (
+    "id" TEXT NOT NULL,
+    "user_id" TEXT NOT NULL,
+    "family_id" TEXT NOT NULL,
+    "token_hash" TEXT NOT NULL,
+    "expires_at" TIMESTAMP(3) NOT NULL,
+    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "rotated_at" TIMESTAMP(3),
+    "revoked_at" TIMESTAMP(3),
+
+    CONSTRAINT "refresh_tokens_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "projects" (
+    "id" TEXT NOT NULL,
+    "name" TEXT NOT NULL,
+    "owner_id" TEXT NOT NULL,
+    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updated_at" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "projects_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "api_keys" (
+    "id" TEXT NOT NULL,
+    "project_id" TEXT NOT NULL,
+    "name" TEXT NOT NULL,
+    "prefix" TEXT NOT NULL,
+    "secret_hash" TEXT NOT NULL,
+    "scopes" TEXT[],
+    "last_used_at" TIMESTAMP(3),
+    "expires_at" TIMESTAMP(3),
+    "revoked_at" TIMESTAMP(3),
+    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "api_keys_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "audit_logs" (
+    "id" TEXT NOT NULL,
+    "actor_type" TEXT NOT NULL,
+    "actor_id" TEXT,
+    "project_id" TEXT,
+    "action" TEXT NOT NULL,
+    "resource" TEXT,
+    "resource_id" TEXT,
+    "meta" JSONB,
+    "ip" TEXT,
+    "user_agent" TEXT,
+    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "audit_logs_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "endpoints" (
+    "id" TEXT NOT NULL,
+    "project_id" TEXT NOT NULL,
+    "url" TEXT NOT NULL,
+    "status" "endpoint_status" NOT NULL DEFAULT 'active',
+    "event_types" TEXT[],
+    "timeout_ms" INTEGER NOT NULL DEFAULT 10000,
+    "rate_limit_per_min" INTEGER,
+    "paused_until" TIMESTAMP(3),
+    "probe_failures" INTEGER NOT NULL DEFAULT 0,
+    "consecutive_failures" INTEGER NOT NULL DEFAULT 0,
+    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updated_at" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "endpoints_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "endpoint_secrets" (
+    "id" TEXT NOT NULL,
+    "endpoint_id" TEXT NOT NULL,
+    "version" INTEGER NOT NULL,
+    "ciphertext" TEXT NOT NULL,
+    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "expires_at" TIMESTAMP(3),
+
+    CONSTRAINT "endpoint_secrets_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "events" (
+    "id" TEXT NOT NULL,
+    "projectId" TEXT NOT NULL,
+    "type" TEXT NOT NULL,
+    "payload" JSONB NOT NULL,
+    "payload_hash" TEXT NOT NULL,
+    "idempotency_key" TEXT NOT NULL,
+    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "events_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "outbox_messages" (
+    "id" TEXT NOT NULL,
+    "event_id" TEXT NOT NULL,
+    "topic" TEXT NOT NULL,
+    "key" TEXT NOT NULL,
+    "payload" JSONB NOT NULL,
+    "trace_context" JSONB,
+    "attempts" INTEGER NOT NULL DEFAULT 0,
+    "last_error" TEXT,
+    "status" "outbox_status" NOT NULL DEFAULT 'pending',
+    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "published_at" TIMESTAMP(3),
+
+    CONSTRAINT "outbox_messages_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "deliveries" (
+    "id" TEXT NOT NULL,
+    "event_id" TEXT NOT NULL,
+    "endpoint_id" TEXT NOT NULL,
+    "replay_of_id" TEXT,
+    "dedupe_key" TEXT NOT NULL,
+    "status" "delivery_status" NOT NULL DEFAULT 'pending',
+    "attempt_count" INTEGER NOT NULL DEFAULT 0,
+    "next_attempt_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "locked_until" TIMESTAMP(3),
+    "dead_reason" TEXT,
+    "dead_at" TIMESTAMP(3),
+    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updated_at" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "deliveries_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "delivery_attempts" (
+    "id" TEXT NOT NULL,
+    "delivery_id" TEXT NOT NULL,
+    "attempt_no" INTEGER NOT NULL,
+    "status_code" INTEGER,
+    "latency_ms" INTEGER,
+    "response_body" TEXT,
+    "error_type" TEXT,
+    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "delivery_attempts_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateIndex
+CREATE UNIQUE INDEX "users_email_key" ON "users"("email");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "refresh_tokens_token_hash_key" ON "refresh_tokens"("token_hash");
+
+-- CreateIndex
+CREATE INDEX "refresh_tokens_family_id_idx" ON "refresh_tokens"("family_id");
+
+-- CreateIndex
+CREATE INDEX "refresh_tokens_user_id_idx" ON "refresh_tokens"("user_id");
+
+-- CreateIndex
+CREATE INDEX "refresh_tokens_expires_at_idx" ON "refresh_tokens"("expires_at");
+
+-- CreateIndex
+CREATE INDEX "projects_owner_id_created_at_idx" ON "projects"("owner_id", "created_at");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "api_keys_prefix_key" ON "api_keys"("prefix");
+
+-- CreateIndex
+CREATE INDEX "api_keys_project_id_idx" ON "api_keys"("project_id");
+
+-- CreateIndex
+CREATE INDEX "audit_logs_project_id_created_at_idx" ON "audit_logs"("project_id", "created_at");
+
+-- CreateIndex
+CREATE INDEX "audit_logs_actor_type_actor_id_created_at_idx" ON "audit_logs"("actor_type", "actor_id", "created_at");
+
+-- CreateIndex
+CREATE INDEX "endpoints_project_id_created_at_idx" ON "endpoints"("project_id", "created_at");
+
+-- CreateIndex
+CREATE INDEX "endpoint_secrets_endpoint_id_expires_at_idx" ON "endpoint_secrets"("endpoint_id", "expires_at");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "endpoint_secrets_endpoint_id_version_key" ON "endpoint_secrets"("endpoint_id", "version");
+
+-- CreateIndex
+CREATE INDEX "events_projectId_created_at_idx" ON "events"("projectId", "created_at");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "events_projectId_idempotency_key_key" ON "events"("projectId", "idempotency_key");
+
+-- CreateIndex
+CREATE INDEX "outbox_messages_status_created_at_idx" ON "outbox_messages"("status", "created_at");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "deliveries_dedupe_key_key" ON "deliveries"("dedupe_key");
+
+-- CreateIndex
+CREATE INDEX "deliveries_status_next_attempt_at_idx" ON "deliveries"("status", "next_attempt_at");
+
+-- CreateIndex
+CREATE INDEX "deliveries_endpoint_id_created_at_idx" ON "deliveries"("endpoint_id", "created_at");
+
+-- CreateIndex
+CREATE INDEX "delivery_attempts_created_at_idx" ON "delivery_attempts"("created_at");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "delivery_attempts_delivery_id_attempt_no_key" ON "delivery_attempts"("delivery_id", "attempt_no");
+
+-- AddForeignKey
+ALTER TABLE "refresh_tokens" ADD CONSTRAINT "refresh_tokens_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "projects" ADD CONSTRAINT "projects_owner_id_fkey" FOREIGN KEY ("owner_id") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "api_keys" ADD CONSTRAINT "api_keys_project_id_fkey" FOREIGN KEY ("project_id") REFERENCES "projects"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "endpoints" ADD CONSTRAINT "endpoints_project_id_fkey" FOREIGN KEY ("project_id") REFERENCES "projects"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "endpoint_secrets" ADD CONSTRAINT "endpoint_secrets_endpoint_id_fkey" FOREIGN KEY ("endpoint_id") REFERENCES "endpoints"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "events" ADD CONSTRAINT "events_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "projects"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "outbox_messages" ADD CONSTRAINT "outbox_messages_event_id_fkey" FOREIGN KEY ("event_id") REFERENCES "events"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "deliveries" ADD CONSTRAINT "deliveries_event_id_fkey" FOREIGN KEY ("event_id") REFERENCES "events"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "deliveries" ADD CONSTRAINT "deliveries_endpoint_id_fkey" FOREIGN KEY ("endpoint_id") REFERENCES "endpoints"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "delivery_attempts" ADD CONSTRAINT "delivery_attempts_delivery_id_fkey" FOREIGN KEY ("delivery_id") REFERENCES "deliveries"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
 
 
 ================================================

@@ -1,10 +1,14 @@
 import { config } from "dotenv";
-import { defineConfig, env } from "prisma/config";
+import { defineConfig } from "prisma/config";
 
-config({ path: "../../.env" }); // no-op when the file is absent (CI passes env directly)
+config({ path: "../../.env" }); // no-op when the file is absent
 
 export default defineConfig({
   schema: "prisma/schema.prisma",
   migrations: { path: "prisma/migrations" },
-  datasource: { url: env("DATABASE_URL") },
+  datasource: {
+    // generate does not connect, so a placeholder is safe when DATABASE_URL is unset.
+    url:
+      process.env.DATABASE_URL ?? "postgresql://placeholder:placeholder@localhost:5432/placeholder",
+  },
 });
