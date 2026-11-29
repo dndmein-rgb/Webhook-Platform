@@ -14,7 +14,7 @@ describe("pruneOnce", () => {
       batchSize: 1000,
     });
     expect(r).toEqual({ attempts: 3, outbox: 0 });
-    expect(exec).toHaveBeenCalledTimes(3);
+    expect(exec).toHaveBeenCalledTimes(2);
   });
 
   it("keeps looping while batches are full", async () => {

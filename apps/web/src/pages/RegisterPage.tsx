@@ -44,23 +44,55 @@ export default function RegisterPage() {
             W
           </div>
           <h1 className="text-2xl font-semibold tracking-tight">Create your account</h1>
-          <p className="mt-2 text-sm text-fg-secondary">Start delivering webhooks reliably in minutes.</p>
+          <p className="mt-2 text-sm text-fg-secondary">
+            Start delivering webhooks reliably in minutes.
+          </p>
         </div>
 
-        <form onSubmit={(e) => { void onSubmit(e); }} className="glass space-y-5 p-7">
+        <form
+          onSubmit={(e) => {
+            void onSubmit(e);
+          }}
+          className="glass space-y-5 p-7"
+        >
           <ErrorBanner message={error} />
           <FormField label="Email">
-            <Input type="email" required autoComplete="email" autoFocus value={email} placeholder="you@company.com" onChange={(e) => { setEmail(e.target.value); }} />
+            <Input
+              type="email"
+              required
+              autoComplete="email"
+              autoFocus
+              value={email}
+              placeholder="you@company.com"
+              onChange={(e) => {
+                setEmail(e.target.value);
+              }}
+            />
           </FormField>
           <FormField label="Password" hint={`At least ${String(MIN_PASSWORD)} characters.`}>
-            <Input type="password" required minLength={MIN_PASSWORD} autoComplete="new-password" invalid={tooShort} value={password} placeholder="••••••••••" onChange={(e) => { setPassword(e.target.value); }} />
+            <Input
+              type="password"
+              required
+              minLength={MIN_PASSWORD}
+              autoComplete="new-password"
+              invalid={tooShort}
+              value={password}
+              placeholder="••••••••••"
+              onChange={(e) => {
+                setPassword(e.target.value);
+              }}
+            />
           </FormField>
-          <Button type="submit" className="w-full" size="lg" loading={pending} disabled={tooShort}>Create account</Button>
+          <Button type="submit" className="w-full" size="lg" loading={pending} disabled={tooShort}>
+            Create account
+          </Button>
         </form>
 
         <p className="mt-6 text-center text-sm text-muted">
           Already have an account?{" "}
-          <Link to="/login" className="font-medium text-accent hover:text-accent-strong">Sign in</Link>
+          <Link to="/login" className="font-medium text-accent hover:text-accent-strong">
+            Sign in
+          </Link>
         </p>
       </div>
     </div>

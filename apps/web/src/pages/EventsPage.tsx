@@ -121,7 +121,13 @@ export default function EventsPage() {
         description="Payloads your app has sent. Each event fans out to every endpoint that subscribes to its type."
         actions={
           <>
-            <Button variant="secondary" loading={test.isPending} onClick={() => { test.mutate(); }}>
+            <Button
+              variant="secondary"
+              loading={test.isPending}
+              onClick={() => {
+                test.mutate();
+              }}
+            >
               Send test.ping
             </Button>
             <Button onClick={openSend}>+ Send event</Button>
@@ -135,25 +141,33 @@ export default function EventsPage() {
         <Input
           placeholder="Filter by type, e.g. order."
           value={typeFilter}
-          onChange={(e) => { setTypeFilter(e.target.value); }}
+          onChange={(e) => {
+            setTypeFilter(e.target.value);
+          }}
           className="h-9 max-w-xs text-xs"
         />
         <input
           type="datetime-local"
           aria-label="From"
           value={from}
-          onChange={(e) => { setFrom(e.target.value); }}
+          onChange={(e) => {
+            setFrom(e.target.value);
+          }}
           className={fieldClass}
         />
         <input
           type="datetime-local"
           aria-label="To"
           value={to}
-          onChange={(e) => { setTo(e.target.value); }}
+          onChange={(e) => {
+            setTo(e.target.value);
+          }}
           className={fieldClass}
         />
         {filtersActive ? (
-          <Button variant="ghost" size="sm" onClick={clearFilters}>Clear</Button>
+          <Button variant="ghost" size="sm" onClick={clearFilters}>
+            Clear
+          </Button>
         ) : null}
       </div>
 
@@ -174,7 +188,10 @@ export default function EventsPage() {
           }
           action={
             filtersActive ? undefined : (
-              <Link to={`/projects/${projectId}/connect`} className="text-sm font-medium text-accent hover:underline">
+              <Link
+                to={`/projects/${projectId}/connect`}
+                className="text-sm font-medium text-accent hover:underline"
+              >
                 Open the setup guide →
               </Link>
             )
@@ -211,7 +228,9 @@ export default function EventsPage() {
           <Button
             variant="secondary"
             loading={isFetchingNextPage}
-            onClick={() => { void fetchNextPage(); }}
+            onClick={() => {
+              void fetchNextPage();
+            }}
           >
             Load more
           </Button>
@@ -233,27 +252,41 @@ export default function EventsPage() {
               >
                 View event
               </Link>
-              <Button variant="secondary" onClick={closeSend}>Done</Button>
+              <Button variant="secondary" onClick={closeSend}>
+                Done
+              </Button>
             </div>
           </div>
         ) : (
-          <form onSubmit={(e) => { void onSend(e); }} className="space-y-5">
+          <form
+            onSubmit={(e) => {
+              void onSend(e);
+            }}
+            className="space-y-5"
+          >
             <ErrorBanner message={formError} />
-            <FormField label="API key" hint="A project key with events:write. Used once and never stored.">
+            <FormField
+              label="API key"
+              hint="A project key with events:write. Used once and never stored."
+            >
               <Input
                 type="password"
                 required
                 autoComplete="off"
                 value={apiKey}
                 placeholder="whk_live_…"
-                onChange={(e) => { setApiKey(e.target.value); }}
+                onChange={(e) => {
+                  setApiKey(e.target.value);
+                }}
               />
             </FormField>
             <FormField label="Event type">
               <Input
                 required
                 value={type}
-                onChange={(e) => { setType(e.target.value); }}
+                onChange={(e) => {
+                  setType(e.target.value);
+                }}
                 className="mono text-xs"
               />
             </FormField>
@@ -262,7 +295,9 @@ export default function EventsPage() {
                 required
                 rows={8}
                 value={payloadText}
-                onChange={(e) => { setPayloadText(e.target.value); }}
+                onChange={(e) => {
+                  setPayloadText(e.target.value);
+                }}
                 className="mono w-full rounded-xl border border-border bg-black/30 p-3 text-xs leading-relaxed text-fg outline-none transition focus:border-accent focus:ring-4 focus:ring-accent/20"
               />
             </FormField>

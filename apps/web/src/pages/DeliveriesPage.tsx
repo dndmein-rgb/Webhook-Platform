@@ -9,7 +9,7 @@ import { EmptyState } from "../components/ui/EmptyState";
 import { ErrorBanner } from "../components/ui/ErrorBanner";
 import { Modal } from "../components/ui/Modal";
 import { PageHeader } from "../components/ui/PageHeader";
-import { Skeleton } from "../components/ui/Skeleton";
+import { Skeleton, SkeletonTable } from "../components/ui/Skeleton";
 import { useAttempts, useDeliveries, useReplay } from "../hooks/useDeliveries";
 import { useEndpoints } from "../hooks/useEndpoints";
 import { fmtMs, localToIso } from "../lib/format";
@@ -24,10 +24,7 @@ const FILTERS: { value: Filter; label: string }[] = [
   { value: "dead", label: "Failed" },
 ];
 
-const STATUS_TONE: Record<
-  DeliveryStatus,
-  NonNullable<BadgeProps["tone"]>
-> = {
+const STATUS_TONE: Record<DeliveryStatus, NonNullable<BadgeProps["tone"]>> = {
   pending: "accent",
   in_flight: "accent",
   succeeded: "ok",
@@ -45,7 +42,9 @@ function AttemptsDrawer({ projectId, delivery }: { projectId: string; delivery: 
     <div className="space-y-6">
       <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm">
         <dt className="text-muted">Status</dt>
-        <dd><Badge tone={STATUS_TONE[delivery.status]}>{delivery.status.replace("_", " ")}</Badge></dd>
+        <dd>
+          <Badge tone={STATUS_TONE[delivery.status]}>{delivery.status.replace("_", " ")}</Badge>
+        </dd>
         <dt className="text-muted">Attempts</dt>
         <dd className="tabular-nums">{delivery.attemptCount}</dd>
         {delivery.deadReason ? (
@@ -57,7 +56,9 @@ function AttemptsDrawer({ projectId, delivery }: { projectId: string; delivery: 
       </dl>
 
       <div>
-        <h3 className="mb-3 text-xs font-medium uppercase tracking-wider text-muted">Attempt history</h3>
+        <h3 className="mb-3 text-xs font-medium uppercase tracking-wider text-muted">
+          Attempt history
+        </h3>
         {attempts.isLoading ? (
           <Skeleton className="h-24" />
         ) : (attempts.data?.data.length ?? 0) === 0 ? (
@@ -68,15 +69,25 @@ function AttemptsDrawer({ projectId, delivery }: { projectId: string; delivery: 
               <li key={a.id} className="rounded-xl border border-border bg-black/30 p-4">
                 <div className="flex items-center justify-between text-sm">
                   <span className="font-medium">Attempt {a.attemptNo}</span>
-                  <span className="text-xs text-muted">{new Date(a.createdAt).toLocaleString()}</span>
+                  <span className="text-xs text-muted">
+                    {new Date(a.createdAt).toLocaleString()}
+                  </span>
                 </div>
                 <div className="mt-2 flex gap-5 text-xs text-muted">
-                  <span>HTTP <span className="text-fg">{a.statusCode ?? "—"}</span></span>
-                  <span>Latency <span className="text-fg">{fmtMs(a.latencyMs)}</span></span>
-                  <span>Error <span className="text-fg">{a.errorType ?? "none"}</span></span>
+                  <span>
+                    HTTP <span className="text-fg">{a.statusCode ?? "—"}</span>
+                  </span>
+                  <span>
+                    Latency <span className="text-fg">{fmtMs(a.latencyMs)}</span>
+                  </span>
+                  <span>
+                    Error <span className="text-fg">{a.errorType ?? "none"}</span>
+                  </span>
                 </div>
                 {a.responseBody ? (
-                  <pre className="mono mt-3 max-h-36 overflow-auto rounded-lg bg-black/40 p-3 text-[11px] text-fg-secondary">{a.responseBody}</pre>
+                  <pre className="mono mt-3 max-h-36 overflow-auto rounded-lg bg-black/40 p-3 text-[11px] text-fg-secondary">
+                    {a.responseBody}
+                  </pre>
                 ) : null}
               </li>
             ))}
@@ -104,14 +115,20 @@ export default function DeliveriesPage() {
   };
 
   const endpoints = useEndpoints(projectId);
-  const { data, isLoading, error, hasNextPage, fetchNextPage, isFetchingNextPage } = useDeliveries(projectId, filters);
+  const { data, isLoading, error, hasNextPage, fetchNextPage, isFetchingNextPage } = useDeliveries(
+    projectId,
+    filters,
+  );
   const { replayOne } = useReplay(projectId);
 
   const rows: Delivery[] = data?.pages.flatMap((p) => p.data) ?? [];
 
   return (
     <>
-      <PageHeader  title="Deliveries" description="Every attempt to send an event to an endpoint. Refreshes every 10 seconds." />
+      <PageHeader
+        title="Deliveries"
+        description="Every attempt to send an event to an endpoint. Refreshes every 10 seconds."
+      />
 
       <div className="mb-5 flex flex-wrap items-center gap-3">
         <div className="glass flex gap-1 p-1">
@@ -119,7 +136,9 @@ export default function DeliveriesPage() {
             <button
               key={f.value}
               type="button"
-              onClick={() => { setFilter(f.value); }}
+              onClick={() => {
+                setFilter(f.value);
+              }}
               className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${filter === f.value ? "bg-white/10 text-fg" : "text-muted hover:text-fg"}`}
             >
               {f.label}
@@ -128,18 +147,24 @@ export default function DeliveriesPage() {
         </div>
         <select
           value={endpointId}
-          onChange={(e) => { setEndpointId(e.target.value); }}
+          onChange={(e) => {
+            setEndpointId(e.target.value);
+          }}
           className="h-9 rounded-xl border border-border bg-black/30 px-3 text-xs text-fg outline-none focus:border-accent"
         >
           <option value="">All endpoints</option>
           {(endpoints.data?.data ?? []).map((ep) => (
-            <option key={ep.id} value={ep.id}>{ep.url.length > 40 ? `${ep.url.slice(0, 40)}…` : ep.url}</option>
+            <option key={ep.id} value={ep.id}>
+              {ep.url.length > 40 ? `${ep.url.slice(0, 40)}…` : ep.url}
+            </option>
           ))}
         </select>
         <input
           type="datetime-local"
           value={from}
-          onChange={(e) => { setFrom(e.target.value); }}
+          onChange={(e) => {
+            setFrom(e.target.value);
+          }}
           className="h-9 rounded-xl border border-border bg-black/30 px-3 text-xs text-fg outline-none focus:border-accent"
         />
       </div>
@@ -147,13 +172,13 @@ export default function DeliveriesPage() {
       <ErrorBanner message={messageOf(error)} />
 
       {isLoading ? (
-        <div className="space-y-2">
-          {[0, 1, 2, 3].map((i) => (
-            <Skeleton key={i} className="h-14" />
-          ))}
-        </div>
+        <SkeletonTable rows={6} cols={5} />
       ) : rows.length === 0 ? (
-        <EmptyState icon="📭" title="No deliveries match" body="Try a different status or clear the filters. Deliveries appear once an event matches an endpoint." />
+        <EmptyState
+          icon="📭"
+          title="No deliveries match"
+          body="Try a different status or clear the filters. Deliveries appear once an event matches an endpoint."
+        />
       ) : (
         <div className="glass overflow-hidden">
           <div className="overflow-x-auto">
@@ -171,20 +196,51 @@ export default function DeliveriesPage() {
                 {rows.map((d) => (
                   <tr key={d.id} className="transition hover:bg-white/[0.03]">
                     <td className="px-5 py-3.5">
-                      <button type="button" onClick={() => { setSelected(d); }} className="focus:outline-none">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelected(d);
+                        }}
+                        className="focus:outline-none"
+                      >
                         <Badge tone={STATUS_TONE[d.status]}>{d.status.replace("_", " ")}</Badge>
                       </button>
                     </td>
                     <td className="px-5 py-3.5 tabular-nums text-fg-secondary">{d.attemptCount}</td>
-                    <td className="px-5 py-3.5 text-muted">{d.deadReason ?? (d.replayOfId ? "Replay" : "—")}</td>
-                    <td className="whitespace-nowrap px-5 py-3.5 text-muted">{new Date(d.createdAt).toLocaleString()}</td>
+                    <td className="px-5 py-3.5 text-muted">
+                      {d.deadReason ?? (d.replayOfId ? "Replay" : "—")}
+                    </td>
+                    <td className="whitespace-nowrap px-5 py-3.5 text-muted">
+                      {new Date(d.createdAt).toLocaleString()}
+                    </td>
                     <td className="px-5 py-3.5">
                       <div className="flex justify-end gap-1">
-                        <Button variant="ghost" size="sm" onClick={() => { setSelected(d); }}>Inspect</Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            setSelected(d);
+                          }}
+                        >
+                          Inspect
+                        </Button>
                         {d.status === "dead" ? (
-                          <Button variant="ghost" size="sm" onClick={() => { setConfirmReplay(d); }}>Replay</Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => {
+                              setConfirmReplay(d);
+                            }}
+                          >
+                            Replay
+                          </Button>
                         ) : null}
-                        <Link to={`/projects/${projectId}/events/${d.eventId}`} className="inline-flex h-8 items-center rounded-lg px-3 text-xs text-muted hover:text-fg">Event</Link>
+                        <Link
+                          to={`/projects/${projectId}/events/${d.eventId}`}
+                          className="inline-flex h-8 items-center rounded-lg px-3 text-xs text-muted hover:text-fg"
+                        >
+                          Event
+                        </Link>
                       </div>
                     </td>
                   </tr>
@@ -197,30 +253,58 @@ export default function DeliveriesPage() {
 
       {hasNextPage ? (
         <div className="mt-5 flex justify-center">
-          <Button variant="secondary" loading={isFetchingNextPage} onClick={() => { void fetchNextPage(); }}>Load more</Button>
+          <Button
+            variant="secondary"
+            loading={isFetchingNextPage}
+            onClick={() => {
+              void fetchNextPage();
+            }}
+          >
+            Load more
+          </Button>
         </div>
       ) : null}
 
       <Drawer
         open={selected !== null}
         title={selected ? `Delivery ${selected.id.slice(0, 10)}…` : ""}
-        onClose={() => { setSelected(null); }}
+        onClose={() => {
+          setSelected(null);
+        }}
       >
         {selected ? <AttemptsDrawer projectId={projectId} delivery={selected} /> : null}
       </Drawer>
 
-      <Modal open={confirmReplay !== null} title="Replay this delivery?" onClose={() => { setConfirmReplay(null); }}>
+      <Modal
+        open={confirmReplay !== null}
+        title="Replay this delivery?"
+        onClose={() => {
+          setConfirmReplay(null);
+        }}
+      >
         <div className="space-y-5">
           <p className="text-sm text-fg-secondary">
-            This creates a new delivery to the same endpoint. The original stays in your history. Your receiver may get the event again, so make sure it handles duplicates.
+            This creates a new delivery to the same endpoint. The original stays in your history.
+            Your receiver may get the event again, so make sure it handles duplicates.
           </p>
           <div className="flex justify-end gap-2">
-            <Button variant="secondary" onClick={() => { setConfirmReplay(null); }}>Cancel</Button>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setConfirmReplay(null);
+              }}
+            >
+              Cancel
+            </Button>
             <Button
               loading={replayOne.isPending}
               onClick={() => {
                 if (!confirmReplay) return;
-                replayOne.mutate(confirmReplay.id, { onSettled: () => { setConfirmReplay(null); } });
+                replayOne.mutate(confirmReplay.id, {
+                  onSettled: () => {
+                    setConfirmReplay(null);
+                  },
+                });
               }}
             >
               Replay delivery

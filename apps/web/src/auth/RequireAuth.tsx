@@ -1,4 +1,5 @@
 import { Navigate, Outlet, useLocation } from "react-router-dom";
+import { PageLoader } from "../components/ui/Spinner";
 import { useAuth } from "./AuthContext";
 
 export default function RequireAuth() {
@@ -6,7 +7,7 @@ export default function RequireAuth() {
   const location = useLocation();
 
   if (status === "loading") {
-    return <div className="p-8 text-muted">Loading…</div>;
+    return <PageLoader label="Restoring your session" />;
   }
   if (status === "anonymous") {
     return <Navigate to="/login" replace state={{ from: location.pathname }} />;

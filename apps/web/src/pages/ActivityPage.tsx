@@ -6,7 +6,7 @@ import { Button } from "../components/ui/Button";
 import { EmptyState } from "../components/ui/EmptyState";
 import { ErrorBanner } from "../components/ui/ErrorBanner";
 import { PageHeader } from "../components/ui/PageHeader";
-import { Skeleton } from "../components/ui/Skeleton";
+import { SkeletonRow } from "../components/ui/Skeleton";
 import { useAudit } from "../hooks/useAudit";
 import { eventLabel, timeAgo } from "../lib/format";
 
@@ -46,9 +46,9 @@ export default function ActivityPage() {
 
       {audit.isLoading ? (
         <div className="space-y-3">
-          <Skeleton className="h-16" />
-          <Skeleton className="h-16" />
-          <Skeleton className="h-16" />
+          <SkeletonRow />
+          <SkeletonRow />
+          <SkeletonRow />
         </div>
       ) : rows.length === 0 ? (
         <EmptyState
@@ -94,7 +94,9 @@ export default function ActivityPage() {
               <Button
                 variant="secondary"
                 loading={audit.isFetchingNextPage}
-                onClick={() => { void audit.fetchNextPage(); }}
+                onClick={() => {
+                  void audit.fetchNextPage();
+                }}
               >
                 Load more
               </Button>

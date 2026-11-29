@@ -9,7 +9,7 @@ import { ErrorBanner } from "../components/ui/ErrorBanner";
 import { Input } from "../components/ui/Input";
 import { Modal } from "../components/ui/Modal";
 import { PageHeader } from "../components/ui/PageHeader";
-import { Skeleton } from "../components/ui/Skeleton";
+import { SkeletonCard } from "../components/ui/Skeleton";
 import { useProjectMutations, useProjects } from "../hooks/useProjects";
 import { timeAgo } from "../lib/format";
 
@@ -48,7 +48,15 @@ export default function ProjectsPage() {
       <PageHeader
         title="Projects"
         description="Each project isolates the endpoints, keys, and events for one application."
-        actions={<Button onClick={() => { setOpen(true); }}>+ New project</Button>}
+        actions={
+          <Button
+            onClick={() => {
+              setOpen(true);
+            }}
+          >
+            + New project
+          </Button>
+        }
       />
 
       <ErrorBanner message={messageOf(error)} />
@@ -56,7 +64,7 @@ export default function ProjectsPage() {
       {isLoading ? (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {[0, 1, 2].map((i) => (
-            <Skeleton key={i} className="h-36" />
+            <SkeletonCard key={i} className="h-36" />
           ))}
         </div>
       ) : projects.length === 0 ? (
@@ -64,15 +72,28 @@ export default function ProjectsPage() {
           icon="🚀"
           title="Create your first project"
           body="A project groups the API keys, endpoints, and deliveries for one app. You'll be guided through connecting it in about two minutes."
-          action={<Button onClick={() => { setOpen(true); }}>Create project</Button>}
+          action={
+            <Button
+              onClick={() => {
+                setOpen(true);
+              }}
+            >
+              Create project
+            </Button>
+          }
         />
       ) : (
         <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {projects.map((p) => (
-            <li key={p.id} className="glass group relative p-5 transition hover:-translate-y-0.5 hover:border-border-strong">
+            <li
+              key={p.id}
+              className="glass group relative p-5 transition hover:-translate-y-0.5 hover:border-border-strong"
+            >
               <button
                 type="button"
-                onClick={() => { navigate(`/projects/${p.id}`); }}
+                onClick={() => {
+                  navigate(`/projects/${p.id}`);
+                }}
                 className="block w-full text-left"
               >
                 <div className="flex items-center justify-between">
@@ -89,7 +110,9 @@ export default function ProjectsPage() {
               <button
                 type="button"
                 aria-label={`Delete ${p.name}`}
-                onClick={() => { setTarget(p); }}
+                onClick={() => {
+                  setTarget(p);
+                }}
                 className="absolute right-3 bottom-3 rounded-lg px-2 py-1 text-xs text-muted opacity-0 transition hover:bg-danger/10 hover:text-danger focus:opacity-100 group-hover:opacity-100"
               >
                 Delete
@@ -99,8 +122,19 @@ export default function ProjectsPage() {
         </ul>
       )}
 
-      <Modal open={open} title="New project" onClose={() => { setOpen(false); }}>
-        <form onSubmit={(e) => { void onCreate(e).catch(() => undefined); }} className="space-y-5">
+      <Modal
+        open={open}
+        title="New project"
+        onClose={() => {
+          setOpen(false);
+        }}
+      >
+        <form
+          onSubmit={(e) => {
+            void onCreate(e).catch(() => undefined);
+          }}
+          className="space-y-5"
+        >
           <ErrorBanner message={messageOf(create.error)} />
           <label className="block space-y-2">
             <span className="text-sm font-medium text-fg-secondary">Project name</span>
@@ -109,11 +143,18 @@ export default function ProjectsPage() {
               maxLength={100}
               autoFocus
               value={name}
-              onChange={(e) => { setName(e.target.value); }}
+              onChange={(e) => {
+                setName(e.target.value);
+              }}
               placeholder="e.g. checkout-service"
             />
           </label>
-          <Button type="submit" className="w-full" loading={create.isPending} disabled={name.trim().length === 0}>
+          <Button
+            type="submit"
+            className="w-full"
+            loading={create.isPending}
+            disabled={name.trim().length === 0}
+          >
             Create project
           </Button>
         </form>
@@ -126,8 +167,12 @@ export default function ProjectsPage() {
         {...(target ? { confirmText: target.name } : {})}
         busy={remove.isPending}
         error={messageOf(remove.error)}
-        onConfirm={() => { void onDelete(); }}
-        onClose={() => { setTarget(null); }}
+        onConfirm={() => {
+          void onDelete();
+        }}
+        onClose={() => {
+          setTarget(null);
+        }}
       />
     </>
   );

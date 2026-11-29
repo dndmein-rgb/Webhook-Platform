@@ -39,7 +39,10 @@ export function ConfirmDelete({
         <p className="text-sm text-fg-secondary">{description}</p>
 
         {error ? (
-          <p role="alert" className="rounded-xl border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-danger">
+          <p
+            role="alert"
+            className="rounded-xl border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-danger"
+          >
             {error}
           </p>
         ) : null}

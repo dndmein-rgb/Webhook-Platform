@@ -72,17 +72,23 @@ export default function AppShell() {
           collapsed ? "w-[72px]" : "w-64"
         }`}
       >
-        <div className={`flex items-center py-5 ${collapsed ? "justify-center" : "justify-between px-4"}`}>
+        <div
+          className={`flex items-center py-5 ${collapsed ? "justify-center" : "justify-between px-4"}`}
+        >
           <div className="flex items-center gap-2.5">
             <div className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-accent to-violet text-white shadow-lg">
               <Icon name="logo" className="h-4 w-4" />
             </div>
-            {!collapsed ? <span className="text-sm font-semibold tracking-tight">Webhooks</span> : null}
+            {!collapsed ? (
+              <span className="text-sm font-semibold tracking-tight">Webhooks</span>
+            ) : null}
           </div>
           {!collapsed ? (
             <button
               type="button"
-              onClick={() => { setCollapsed(true); }}
+              onClick={() => {
+                setCollapsed(true);
+              }}
               aria-label="Collapse sidebar"
               className="rounded-lg p-1.5 text-muted transition hover:bg-white/5 hover:text-fg"
             >
@@ -100,7 +106,9 @@ export default function AppShell() {
                 aria-label={item.label}
                 className={({ isActive }) =>
                   `${linkBase} ${linkSize} ${
-                    isActive ? "bg-white/10 text-fg shadow-inner" : "text-fg-secondary hover:bg-white/5 hover:text-fg"
+                    isActive
+                      ? "bg-white/10 text-fg shadow-inner"
+                      : "text-fg-secondary hover:bg-white/5 hover:text-fg"
                   }`
                 }
               >
@@ -111,13 +119,17 @@ export default function AppShell() {
           ))}
         </nav>
 
-        <div className={`border-t border-border p-3 ${collapsed ? "flex flex-col items-center gap-2" : ""}`}>
+        <div
+          className={`border-t border-border p-3 ${collapsed ? "flex flex-col items-center gap-2" : ""}`}
+        >
           {collapsed ? (
             <>
               <Tooltip label="Expand sidebar" show>
                 <button
                   type="button"
-                  onClick={() => { setCollapsed(false); }}
+                  onClick={() => {
+                    setCollapsed(false);
+                  }}
                   aria-label="Expand sidebar"
                   className="grid h-11 w-11 place-items-center rounded-xl text-fg-secondary transition hover:bg-white/5 hover:text-fg"
                 >
@@ -139,7 +151,12 @@ export default function AppShell() {
             <>
               <p className="mb-2 truncate px-2 text-xs text-muted">{user?.email}</p>
               <div className="flex gap-2">
-                <Button variant="ghost" size="sm" className="flex-1 justify-start" onClick={signOut}>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="flex-1 justify-start"
+                  onClick={signOut}
+                >
                   <Icon name="logout" className="h-4 w-4" />
                   Sign out
                 </Button>
@@ -151,21 +168,28 @@ export default function AppShell() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-border bg-black/25 px-5 backdrop-blur-xl md:px-8">
-          
           <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2 text-sm">
             <Link to="/projects" className="shrink-0 text-muted transition hover:text-fg">
               Projects
             </Link>
             {projectId ? (
               <>
-                <span aria-hidden className="text-faint">/</span>
+                <span aria-hidden className="text-faint">
+                  /
+                </span>
                 <span className="truncate font-medium text-fg">
                   {project.data?.name ?? "Loading…"}
                 </span>
               </>
             ) : null}
           </nav>
-          <Button variant="secondary" size="sm" onClick={() => { navigate("/projects"); }}>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              navigate("/projects");
+            }}
+          >
             All projects
           </Button>
         </header>

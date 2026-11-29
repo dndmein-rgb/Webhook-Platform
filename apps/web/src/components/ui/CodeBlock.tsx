@@ -19,15 +19,70 @@ interface Token {
 
 const KEYWORDS: Record<CodeLanguage, ReadonlySet<string>> = {
   python: new Set([
-    "import", "from", "as", "def", "return", "if", "elif", "else", "for", "while", "in",
-    "try", "except", "finally", "raise", "with", "class", "lambda", "not", "and", "or",
-    "is", "None", "True", "False", "pass", "break", "continue", "yield", "async", "await",
+    "import",
+    "from",
+    "as",
+    "def",
+    "return",
+    "if",
+    "elif",
+    "else",
+    "for",
+    "while",
+    "in",
+    "try",
+    "except",
+    "finally",
+    "raise",
+    "with",
+    "class",
+    "lambda",
+    "not",
+    "and",
+    "or",
+    "is",
+    "None",
+    "True",
+    "False",
+    "pass",
+    "break",
+    "continue",
+    "yield",
+    "async",
+    "await",
   ]),
   typescript: new Set([
-    "import", "from", "export", "default", "const", "let", "var", "function", "return",
-    "if", "else", "for", "while", "try", "catch", "finally", "throw", "new", "async",
-    "await", "class", "extends", "interface", "type", "typeof", "true", "false", "null",
-    "undefined", "of", "in",
+    "import",
+    "from",
+    "export",
+    "default",
+    "const",
+    "let",
+    "var",
+    "function",
+    "return",
+    "if",
+    "else",
+    "for",
+    "while",
+    "try",
+    "catch",
+    "finally",
+    "throw",
+    "new",
+    "async",
+    "await",
+    "class",
+    "extends",
+    "interface",
+    "type",
+    "typeof",
+    "true",
+    "false",
+    "null",
+    "undefined",
+    "of",
+    "in",
   ]),
   bash: new Set(["export", "if", "then", "else", "fi", "for", "do", "done", "echo", "curl"]),
   json: new Set(["true", "false", "null"]),
@@ -68,7 +123,7 @@ function tokenizeLine(line: string, language: CodeLanguage): Token[] {
   let cursor = 0;
 
   for (const match of line.matchAll(re)) {
-    const start = match.index ;
+    const start = match.index;
     if (start > cursor) tokens.push({ kind: "text", value: line.slice(cursor, start) });
 
     const [full, comment, str, num, ident] = match;
@@ -112,7 +167,12 @@ function LanguagePill({ language }: { language: CodeLanguage }) {
   );
 }
 
-export function CodeBlock({ code, language, filename, maxHeightClass = "max-h-[28rem]" }: CodeBlockProps) {
+export function CodeBlock({
+  code,
+  language,
+  filename,
+  maxHeightClass = "max-h-[28rem]",
+}: CodeBlockProps) {
   const [copied, setCopied] = useState<boolean>(false);
 
   const lines = useMemo<string[]>(() => code.replace(/\n$/, "").split("\n"), [code]);
@@ -121,7 +181,9 @@ export function CodeBlock({ code, language, filename, maxHeightClass = "max-h-[2
   const copy = async (): Promise<void> => {
     await navigator.clipboard.writeText(code);
     setCopied(true);
-    window.setTimeout(() => { setCopied(false); }, 1600);
+    window.setTimeout(() => {
+      setCopied(false);
+    }, 1600);
   };
 
   return (
@@ -133,15 +195,21 @@ export function CodeBlock({ code, language, filename, maxHeightClass = "max-h-[2
             <span className="h-2.5 w-2.5 rounded-full bg-warn/70" />
             <span className="h-2.5 w-2.5 rounded-full bg-ok/70" />
           </div>
-          {filename ? <span className="mono truncate text-xs text-fg-secondary">{filename}</span> : null}
+          {filename ? (
+            <span className="mono truncate text-xs text-fg-secondary">{filename}</span>
+          ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <LanguagePill language={language} />
           <button
             type="button"
-            onClick={() => { void copy(); }}
+            onClick={() => {
+              void copy();
+            }}
             className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-              copied ? "bg-ok/15 text-ok" : "bg-white/5 text-fg-secondary hover:bg-white/10 hover:text-fg"
+              copied
+                ? "bg-ok/15 text-ok"
+                : "bg-white/5 text-fg-secondary hover:bg-white/10 hover:text-fg"
             }`}
           >
             {copied ? "Copied ✓" : "Copy"}

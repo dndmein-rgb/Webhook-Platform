@@ -9,10 +9,7 @@ import { useEvent } from "../hooks/useEvents";
 import { useEventDeliveries } from "../hooks/useEventDeliveries";
 import type { DeliveryStatus } from "../api/types";
 
-const STATUS_TONE: Record<
-  DeliveryStatus,
-  NonNullable<BadgeProps["tone"]>
-> = {
+const STATUS_TONE: Record<DeliveryStatus, NonNullable<BadgeProps["tone"]>> = {
   pending: "accent",
   in_flight: "accent",
   succeeded: "ok",
@@ -25,7 +22,11 @@ export default function EventDetailPage() {
   const deliveries = useEventDeliveries(projectId, eventId);
 
   const errorText =
-    event.error instanceof ApiError ? event.error.message : event.error ? "Failed to load this event." : null;
+    event.error instanceof ApiError
+      ? event.error.message
+      : event.error
+        ? "Failed to load this event."
+        : null;
 
   return (
     <>
@@ -60,25 +61,37 @@ export default function EventDetailPage() {
         </div>
 
         <div className="lg:col-span-3">
-          <Card header={<h2 className="text-sm font-semibold">Delivery timeline</h2>} padded={false}>
+          <Card
+            header={<h2 className="text-sm font-semibold">Delivery timeline</h2>}
+            padded={false}
+          >
             {deliveries.isLoading ? (
               <div className="space-y-3 p-5">
                 <Skeleton className="h-16" />
                 <Skeleton className="h-16" />
               </div>
             ) : (deliveries.data?.data.length ?? 0) === 0 ? (
-              <p className="p-5 text-sm text-muted">No deliveries yet. Fan-out is resolving matching endpoints.</p>
+              <p className="p-5 text-sm text-muted">
+                No deliveries yet. Fan-out is resolving matching endpoints.
+              </p>
             ) : (
               <ol className="relative space-y-0 p-5">
                 {(deliveries.data?.data ?? []).map((d, i, arr) => (
                   <li key={d.id} className="relative flex gap-4 pb-6 last:pb-0">
                     {i < arr.length - 1 ? (
-                      <span aria-hidden className="absolute left-[11px] top-6 h-full w-px bg-border" />
+                      <span
+                        aria-hidden
+                        className="absolute left-[11px] top-6 h-full w-px bg-border"
+                      />
                     ) : null}
                     <span
                       aria-hidden
                       className={`relative z-10 mt-1 h-[22px] w-[22px] shrink-0 rounded-full ring-4 ring-bg ${
-                        d.status === "succeeded" ? "bg-ok" : d.status === "dead" ? "bg-danger" : "bg-accent"
+                        d.status === "succeeded"
+                          ? "bg-ok"
+                          : d.status === "dead"
+                            ? "bg-danger"
+                            : "bg-accent"
                       }`}
                     />
                     <div className="min-w-0 flex-1 rounded-xl border border-border bg-black/20 p-4">
@@ -86,9 +99,16 @@ export default function EventDetailPage() {
                         <Badge tone={STATUS_TONE[d.status]}>{d.status.replace("_", " ")}</Badge>
                         <span className="text-xs text-muted">{d.attemptCount} attempts</span>
                       </div>
-                      <p className="mono mt-2 truncate text-[11px] text-muted">endpoint {d.endpointId}</p>
-                      {d.deadReason ? <p className="mt-2 text-xs text-danger">{d.deadReason}</p> : null}
-                      <Link to={`/projects/${projectId}/deliveries`} className="mt-3 inline-block text-xs font-medium text-accent hover:underline">
+                      <p className="mono mt-2 truncate text-[11px] text-muted">
+                        endpoint {d.endpointId}
+                      </p>
+                      {d.deadReason ? (
+                        <p className="mt-2 text-xs text-danger">{d.deadReason}</p>
+                      ) : null}
+                      <Link
+                        to={`/projects/${projectId}/deliveries`}
+                        className="mt-3 inline-block text-xs font-medium text-accent hover:underline"
+                      >
                         Inspect attempts →
                       </Link>
                     </div>

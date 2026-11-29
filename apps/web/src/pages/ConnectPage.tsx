@@ -31,7 +31,9 @@ function LangTabs({ value, onChange }: { value: Lang; onChange: (l: Lang) => voi
         <button
           key={i.id}
           type="button"
-          onClick={() => { onChange(i.id); }}
+          onClick={() => {
+            onChange(i.id);
+          }}
           className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${value === i.id ? "bg-white/10 text-fg" : "text-muted hover:text-fg"}`}
         >
           {i.label}
@@ -117,8 +119,16 @@ export default function ConnectPage() {
       <ErrorBanner message={testError} />
 
       <div className="grid gap-5">
-        <StepCard index={1} title="Create an API key" done={hasKey} description="Your backend uses this key to send events. It is shown once.">
-          <Link to={`/projects/${projectId}/api-keys`} className="inline-flex h-9 items-center rounded-xl bg-surface-strong px-4 text-sm font-medium hover:bg-white/10">
+        <StepCard
+          index={1}
+          title="Create an API key"
+          done={hasKey}
+          description="Your backend uses this key to send events. It is shown once."
+        >
+          <Link
+            to={`/projects/${projectId}/api-keys`}
+            className="inline-flex h-9 items-center rounded-xl bg-surface-strong px-4 text-sm font-medium hover:bg-white/10"
+          >
             {hasKey ? "Manage API keys" : "Create API key"}
           </Link>
         </StepCard>
@@ -129,7 +139,10 @@ export default function ConnectPage() {
           done={hasEndpoint}
           description="The URL in your app that receives signed POST requests from the platform."
         >
-          <Link to={`/projects/${projectId}/endpoints`} className="inline-flex h-9 items-center rounded-xl bg-surface-strong px-4 text-sm font-medium hover:bg-white/10">
+          <Link
+            to={`/projects/${projectId}/endpoints`}
+            className="inline-flex h-9 items-center rounded-xl bg-surface-strong px-4 text-sm font-medium hover:bg-white/10"
+          >
             {hasEndpoint ? "Manage endpoints" : "Add endpoint"}
           </Link>
         </StepCard>
@@ -148,7 +161,9 @@ export default function ConnectPage() {
           <Button
             loading={test.isPending}
             disabled={receivers.length === 0}
-            onClick={() => { test.mutate(); }}
+            onClick={() => {
+              test.mutate();
+            }}
           >
             {test.data ? "Send another test" : "Send test event"}
           </Button>
@@ -171,7 +186,12 @@ export default function ConnectPage() {
           ) : null}
         </StepCard>
 
-        <StepCard index={4} title="Verify signatures" done={false} description="Confirm each request really came from the platform before you trust it.">
+        <StepCard
+          index={4}
+          title="Verify signatures"
+          done={false}
+          description="Confirm each request really came from the platform before you trust it."
+        >
           <CodeBlock
             code={verifySnippet(lang)}
             language={lang}
@@ -180,26 +200,30 @@ export default function ConnectPage() {
         </StepCard>
       </div>
 
-      <Card className="mt-5" header={
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-sm font-semibold">Send events from your backend</h2>
-            <p className="text-xs text-muted">
-              Base URL <span className="mono">{API_ORIGIN}</span> · project <span className="mono">{projectId}</span>
-            </p>
+      <Card
+        className="mt-5"
+        header={
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold">Send events from your backend</h2>
+              <p className="text-xs text-muted">
+                Base URL <span className="mono">{API_ORIGIN}</span> · project{" "}
+                <span className="mono">{projectId}</span>
+              </p>
+            </div>
+            <LangTabs value={lang} onChange={setLang} />
           </div>
-          <LangTabs value={lang} onChange={setLang} />
-        </div>
-      }>
+        }
+      >
         {project.isLoading ? (
-            <Skeleton className="h-40" />
-          ) : (
-            <CodeBlock
-              code={sendSnippet(lang, projectId)}
-              language={lang}
-              filename={lang === "python" ? "send_event.py" : "sendEvent.ts"}
-            />
-          )}
+          <Skeleton className="h-40" />
+        ) : (
+          <CodeBlock
+            code={sendSnippet(lang, projectId)}
+            language={lang}
+            filename={lang === "python" ? "send_event.py" : "sendEvent.ts"}
+          />
+        )}
       </Card>
     </>
   );

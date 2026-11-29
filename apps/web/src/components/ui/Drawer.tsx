@@ -26,7 +26,11 @@ export function Drawer({ open, title, onClose, children }: DrawerProps) {
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={onClose} aria-hidden />
+      <div
+        className="absolute inset-0 bg-black/50 backdrop-blur-sm"
+        onClick={onClose}
+        aria-hidden
+      />
       <aside
         role="dialog"
         aria-modal="true"
@@ -35,7 +39,14 @@ export function Drawer({ open, title, onClose, children }: DrawerProps) {
       >
         <div className="flex items-center justify-between border-b border-border px-6 py-4">
           <h2 className="truncate text-base font-semibold tracking-tight">{title}</h2>
-          <button type="button" onClick={onClose} aria-label="Close" className="rounded-lg p-1.5 text-muted hover:bg-surface-strong hover:text-fg">✕</button>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            className="rounded-lg p-1.5 text-muted hover:bg-surface-strong hover:text-fg"
+          >
+            ✕
+          </button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">{children}</div>
       </aside>

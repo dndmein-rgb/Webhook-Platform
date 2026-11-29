@@ -6,7 +6,14 @@ export interface CardProps extends HTMLAttributes<HTMLDivElement> {
   padded?: boolean;
 }
 
-export function Card({ header, footer, padded = true, className = "", children, ...rest }: CardProps) {
+export function Card({
+  header,
+  footer,
+  padded = true,
+  className = "",
+  children,
+  ...rest
+}: CardProps) {
   return (
     <div className={`glass overflow-hidden ${className}`} {...rest}>
       {header ? <div className="border-b border-border px-5 py-3.5">{header}</div> : null}

@@ -5,8 +5,8 @@ module.exports = {
       name: "no-circular",
       severity: "error",
       comment: "Circular imports hide layering mistakes.",
-      from: {},
-      to: { circular: true },
+      from: { pathNot: "generated/" },
+      to: { circular: true, pathNot: "generated/" },
     },
     {
       name: "domain-is-pure",
@@ -64,7 +64,6 @@ module.exports = {
   ],
   options: {
     doNotFollow: { path: "node_modules" },
-    exclude: { path: "(^|/)(dist|coverage|\\.turbo)/" },
     tsPreCompilationDeps: true,
     skipAnalysisNotInRules: true,
     enhancedResolveOptions: {

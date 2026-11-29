@@ -39,23 +39,53 @@ export default function LoginPage() {
             W
           </div>
           <h1 className="text-2xl font-semibold tracking-tight">Welcome back</h1>
-          <p className="mt-2 text-sm text-fg-secondary">Sign in to manage your webhook deliveries.</p>
+          <p className="mt-2 text-sm text-fg-secondary">
+            Sign in to manage your webhook deliveries.
+          </p>
         </div>
 
-        <form onSubmit={(e) => { void onSubmit(e); }} className="glass space-y-5 p-7">
+        <form
+          onSubmit={(e) => {
+            void onSubmit(e);
+          }}
+          className="glass space-y-5 p-7"
+        >
           <ErrorBanner message={error} />
           <FormField label="Email">
-            <Input type="email" required autoComplete="email" autoFocus value={email} placeholder="you@company.com" onChange={(e) => { setEmail(e.target.value); }} />
+            <Input
+              type="email"
+              required
+              autoComplete="email"
+              autoFocus
+              value={email}
+              placeholder="you@company.com"
+              onChange={(e) => {
+                setEmail(e.target.value);
+              }}
+            />
           </FormField>
           <FormField label="Password">
-            <Input type="password" required autoComplete="current-password" value={password} placeholder="••••••••" onChange={(e) => { setPassword(e.target.value); }} />
+            <Input
+              type="password"
+              required
+              autoComplete="current-password"
+              value={password}
+              placeholder="••••••••"
+              onChange={(e) => {
+                setPassword(e.target.value);
+              }}
+            />
           </FormField>
-          <Button type="submit" className="w-full" size="lg" loading={pending}>Sign in</Button>
+          <Button type="submit" className="w-full" size="lg" loading={pending}>
+            Sign in
+          </Button>
         </form>
 
         <p className="mt-6 text-center text-sm text-muted">
           New here?{" "}
-          <Link to="/register" className="font-medium text-accent hover:text-accent-strong">Create an account</Link>
+          <Link to="/register" className="font-medium text-accent hover:text-accent-strong">
+            Create an account
+          </Link>
         </p>
       </div>
     </div>

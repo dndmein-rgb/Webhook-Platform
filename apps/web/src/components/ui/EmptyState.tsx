@@ -14,7 +14,9 @@ export function EmptyState({ title, body, action, icon }: EmptyStateProps) {
         {icon ?? "✦"}
       </div>
       <h3 className="text-base font-semibold">{title}</h3>
-      {body ? <p className="mt-2 max-w-sm text-sm leading-relaxed text-fg-secondary">{body}</p> : null}
+      {body ? (
+        <p className="mt-2 max-w-sm text-sm leading-relaxed text-fg-secondary">{body}</p>
+      ) : null}
       {action ? <div className="mt-6">{action}</div> : null}
     </div>
   );

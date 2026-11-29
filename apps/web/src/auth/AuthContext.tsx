@@ -1,11 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import * as authApi from "../api/auth";
-import {
-  refreshAccessToken,
-  setAccessToken,
-  setSessionLostHandler,
-} from "../api/client";
+import { refreshAccessToken, setAccessToken, setSessionLostHandler } from "../api/client";
 import type { User } from "../api/types";
 
 interface AuthState {
@@ -26,18 +22,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Runs once on load: if the refresh cookie is valid, restore the session.
   useEffect(() => {
     const effectState: { cancelled: boolean } = { cancelled: false };
-  
+
     void (async () => {
       try {
         const token = await refreshAccessToken();
-  
+
         if (effectState.cancelled) return;
-  
+
         if (token) {
           const me = await authApi.me().catch(() => null);
-  
-          
-  
+
           setUser(me);
           setStatus(me ? "authenticated" : "anonymous");
         } else {
@@ -46,12 +40,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       } catch {
         if (effectState.cancelled) return;
-  
+
         setUser(null);
         setStatus("anonymous");
       }
     })();
-  
+
     return () => {
       effectState.cancelled = true;
     };
