@@ -41,6 +41,7 @@
   "pnpm": {
     "overrides": {
       "@opentelemetry/propagator-jaeger": ">=2.9.0",
+      "effect": ">=3.22.1 <4",
       "tinypool": ">=2.1.2",
       "vite": ">=6.4.4"
     }

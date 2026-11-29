@@ -54,3 +54,14 @@ describe("checkEndpointUrl (dev policy)", () => {
     });
   });
 });
+
+it("accepts a hostname that merely contains a blocked word", () => {
+  expect(checkEndpointUrl("https://localhost.example.com/x", strict)).toMatchObject({ ok: true });
+});
+
+it("rejects a URL with only a username", () => {
+  expect(checkEndpointUrl("https://user@example.com/", strict)).toEqual({
+    ok: false,
+    reason: "credentials_not_allowed",
+  });
+});

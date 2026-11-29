@@ -76,3 +76,61 @@ describe("parseRetryAfter", () => {
     expect(parseRetryAfter("soon", now)).toBeNull();
   });
 });
+
+describe("classify coverage gaps", () => {
+  it("returns null for an absent Retry-After", () => {
+    expect(parseRetryAfter(undefined, new Date())).toBeNull();
+  });
+
+  it("returns null for an unparseable Retry-After", () => {
+    expect(parseRetryAfter("   ", new Date())).toBeNull();
+  });
+
+  it("passes through a 429 Retry-After delay", () => {
+    expect(classify({ kind: "response", status: 429, retryAfterSeconds: 9 })).toEqual({
+      action: "retry",
+      reason: "http_429",
+      retryAfterSeconds: 9,
+    });
+  });
+});
+
+describe("classify branch gaps", () => {
+  it("treats a non-numeric network code via name fallback", () => {
+    expect(classify({ kind: "network_error", code: "ETIMEDOUT" })).toMatchObject({
+      action: "retry",
+      reason: "network:ETIMEDOUT",
+    });
+  });
+
+  it("classifies a 4xx status other than the listed ones as dead", () => {
+    expect(classify({ kind: "response", status: 418, retryAfterSeconds: null })).toMatchObject({
+      action: "dead",
+      reason: "http_418",
+    });
+  });
+
+  it("classifies a 1xx status as unexpected and dead", () => {
+    expect(classify({ kind: "response", status: 100, retryAfterSeconds: null })).toMatchObject({
+      action: "dead",
+      reason: "unexpected_status_100",
+    });
+  });
+});
+
+describe("classify remaining branches", () => {
+  it("retry-after is ignored for a non-retryable status", () => {
+    expect(classify({ kind: "response", status: 400, retryAfterSeconds: 30 })).toMatchObject({
+      action: "dead",
+      disableEndpoint: false,
+    });
+  });
+
+  it("parses an HTTP-date Retry-After that is in the past as zero", () => {
+    expect(parseRetryAfter("Wed, 21 Oct 2015 07:28:00 GMT", new Date())).toBe(0);
+  });
+
+  it("returns null when Retry-After is neither seconds nor a date", () => {
+    expect(parseRetryAfter("not a date", new Date())).toBeNull();
+  });
+});

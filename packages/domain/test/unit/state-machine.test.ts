@@ -95,3 +95,32 @@ describe("breaker: default config", () => {
     expect(DEFAULT_BREAKER.maxProbeFailures).toBe(3);
   });
 });
+
+describe("state machine coverage gaps", () => {
+  const cfg = { failureThreshold: 3, pauseMs: 1000, maxProbeFailures: 2 };
+  const base = (over: Partial<BreakerSnapshot> = {}): BreakerSnapshot => ({
+    state: "active",
+    consecutiveFailures: 0,
+    probeFailures: 0,
+    pausedUntilMs: null,
+    ...over,
+  });
+
+  it("active ignores tick and keeps manual_resume as a no-op recovery", () => {
+    const s = base();
+    expect(step(s, { type: "tick", nowMs: 1e12 }, cfg).transition.type).toBe("none");
+    expect(step(s, { type: "manual_resume" }, cfg).next.state).toBe("active");
+  });
+
+  it("paused ignores a tick before the deadline and treats manual_resume as recovery", () => {
+    const paused = base({ state: "paused", pausedUntilMs: null });
+    expect(step(paused, { type: "tick", nowMs: 0 }, cfg).transition.type).toBe("none");
+    expect(step(paused, { type: "manual_resume" }, cfg).transition.type).toBe("recovered");
+  });
+
+  it("half_open ignores a tick", () => {
+    expect(
+      step(base({ state: "half_open" }), { type: "tick", nowMs: 0 }, cfg).transition.type,
+    ).toBe("none");
+  });
+});

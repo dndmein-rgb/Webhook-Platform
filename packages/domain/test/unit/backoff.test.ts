@@ -41,3 +41,13 @@ describe("isExhausted", () => {
     expect(isExhausted(8, DEFAULT_BACKOFF)).toBe(true);
   });
 });
+
+import { describe as describeBackoff, expect as expectBackoff, it as itBackoff } from "vitest";
+
+describeBackoff("backoff default random", () => {
+  itBackoff("uses Math.random when no random source is given", () => {
+    const d = nextDelaySeconds(2, DEFAULT_BACKOFF);
+    expectBackoff(d).toBeGreaterThanOrEqual(0);
+    expectBackoff(d).toBeLessThanOrEqual(60);
+  });
+});

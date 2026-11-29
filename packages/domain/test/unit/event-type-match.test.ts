@@ -18,4 +18,13 @@ describe("matchesEventType", () => {
     expect(endpointWantsEvent(["billing.*", "order.created"], "order.created")).toBe(true);
     expect(endpointWantsEvent(["billing.*"], "order.created")).toBe(false);
   });
+  it("a wildcard prefix never matches its bare parent or an empty suffix", () => {
+    expect(matchesEventType("a.*", "a.")).toBe(false);
+    expect(matchesEventType("a.*", "a")).toBe(false);
+  });
+});
+
+it("matches a bare wildcard pattern and a nested wildcard", () => {
+  expect(matchesEventType("*", "")).toBe(true);
+  expect(matchesEventType("a.b.*", "a.b.c.d")).toBe(true);
 });
