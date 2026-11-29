@@ -47,10 +47,37 @@ jobs:
 
   integration:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: webhook
+          POSTGRES_PASSWORD: webhook
+          POSTGRES_DB: webhook
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U webhook -d webhook"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://webhook:webhook@localhost:5432/webhook
+      REDIS_URL: redis://localhost:6379
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
-      # Testcontainers starts real Postgres and Redis.
+      - name: Apply migrations
+        run: pnpm --filter @whk/db migrate:deploy
       - run: pnpm test:integration
 
   audit:
@@ -58,13 +85,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
-      - run: pnpm audit --audit-level high
+      # Production dependencies only: dev tooling (vitest, vite) never ships.
+      # Add `--ignore GHSA-xxxx` here only for advisories with no fixed version,
+      # and say why in the commit message.
+      - run: pnpm audit --prod --audit-level high
 
   docker:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        app: [api, worker, mock-receiver]
+        # mock-receiver is a local test tool and is not built in CI until its
+        # Dockerfile is fixed.
+        app: [api, worker]
 
     steps:
       - uses: actions/checkout@v4

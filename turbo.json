@@ -2,7 +2,7 @@
   "$schema": "https://turbo.build/schema.json",
   "tasks": {
     "generate": {
-      "inputs": ["prisma/schema.prisma", "prisma.config.ts"],
+      "inputs": ["prisma/schema.prisma", "prisma.config.mjs"],
       "outputs": ["src/generated/**"]
     },
     "build": {

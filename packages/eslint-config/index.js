@@ -13,10 +13,7 @@ export function createConfig({ tsconfigRootDir }) {
         globals: globals.node,
         parserOptions: {
           projectService: {
-            allowDefaultProject: [
-              "prisma.config.ts",
-              // add others if you have them, e.g. "vitest.config.ts", "*.config.ts"
-            ],
+            allowDefaultProject: ["*.config.mjs", "*.config.ts"],
           },
           tsconfigRootDir,
         },

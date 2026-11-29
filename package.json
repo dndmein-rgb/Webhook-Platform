@@ -37,5 +37,12 @@
     "*.{json,md,yml,yaml}": [
       "prettier --write"
     ]
+  },
+  "pnpm": {
+    "overrides": {
+      "@opentelemetry/propagator-jaeger": ">=2.9.0",
+      "tinypool": ">=2.1.2",
+      "vite": ">=6.4.4"
+    }
   }
 }

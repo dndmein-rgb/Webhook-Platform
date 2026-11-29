@@ -10,16 +10,16 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
-    "@whk/db": "workspace:*",
-    "@whk/domain": "workspace:*",
-    "@whk/observability": "workspace:*",
-    "@whk/queue": "workspace:*",
     "@opentelemetry/api": "^1.9.0",
     "@opentelemetry/exporter-trace-otlp-http": "^0.55.0",
     "@opentelemetry/sdk-trace-base": "^1.28.0",
     "@opentelemetry/sdk-trace-node": "^1.28.0",
     "@prisma/adapter-pg": "^7.10.0",
     "@prisma/client": "^7.10.0",
+    "@whk/db": "workspace:*",
+    "@whk/domain": "workspace:*",
+    "@whk/observability": "workspace:*",
+    "@whk/queue": "workspace:*",
     "bullmq": "^5.0.0",
     "ioredis": "^5.4.2",
     "pg": "^8.23.0",
@@ -34,6 +34,6 @@
     "tsup": "^8.3.5",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
-    "vitest": "^2.1.8"
+    "vitest": "^3.2.7"
   }
 }
