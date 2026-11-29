@@ -74,8 +74,8 @@ export default function AppShell() {
       >
         <div className={`flex items-center py-5 ${collapsed ? "justify-center" : "justify-between px-4"}`}>
           <div className="flex items-center gap-2.5">
-            <div className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-accent to-violet text-sm font-bold text-white shadow-lg">
-              W
+            <div className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-accent to-violet text-white shadow-lg">
+              <Icon name="logo" className="h-4 w-4" />
             </div>
             {!collapsed ? <span className="text-sm font-semibold tracking-tight">Webhooks</span> : null}
           </div>
@@ -151,6 +151,7 @@ export default function AppShell() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-border bg-black/25 px-5 backdrop-blur-xl md:px-8">
+          
           <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2 text-sm">
             <Link to="/projects" className="shrink-0 text-muted transition hover:text-fg">
               Projects

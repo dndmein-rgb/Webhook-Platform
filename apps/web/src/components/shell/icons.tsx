@@ -1,6 +1,7 @@
 import type { ReactElement, SVGProps } from "react";
 
 export type IconName =
+  | "logo"
   | "started"
   | "overview"
   | "endpoints"
@@ -15,7 +16,15 @@ export type IconName =
 type IconProps = SVGProps<SVGSVGElement> & { name: IconName };
 
 const PATHS: Record<IconName, ReactElement> = {
-  started: <path d="M5 12l4 4L19 6" />,
+  logo: (
+      <>
+        <circle cx="6" cy="12" r="2.25" />
+        <circle cx="18" cy="6" r="2.25" />
+        <circle cx="18" cy="18" r="2.25" />
+        <path d="M8.25 11 15.75 7M8.25 13l7.5 4" />
+      </>
+    ),
+    started: <path d="M5 12l4 4L19 6" />,
   overview: (
     <>
       <rect x="3" y="3" width="7" height="9" rx="1.5" />
