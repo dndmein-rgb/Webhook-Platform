@@ -1,19 +1,48 @@
 import { NavLink, Outlet, useParams } from "react-router-dom";
-import { useProject } from "../hooks/useProjects";
-import ErrorBox from "../components/ErrorBox";
 import { ApiError } from "../api/client";
+import ErrorBox from "../components/ErrorBox";
+import { Icons } from "../components/Icons";
+import { useProject } from "../hooks/useProjects";
 
 const sectionLink = ({ isActive }: { isActive: boolean }) =>
   [
-    "block rounded-md px-3 py-2 text-sm transition",
-    isActive ? "bg-accent/15 text-accent" : "text-muted hover:bg-border/40 hover:text-white",
+    "group flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] font-medium transition-colors duration-150",
+    isActive
+      ? "bg-accent-muted text-accent"
+      : "text-muted hover:bg-surface hover:text-fg",
   ].join(" ");
+
+const links = [
+  { to: "connect", label: "Connect", icon: Icons.connect, end: false },
+  { to: "", label: "Overview", icon: Icons.overview, end: true },
+  { to: "endpoints", label: "Endpoints", icon: Icons.endpoint, end: false },
+  { to: "api-keys", label: "API keys", icon: Icons.key, end: false },
+  { to: "events", label: "Events", icon: Icons.event, end: false },
+  { to: "deliveries", label: "Deliveries", icon: Icons.delivery, end: false },
+  { to: "activity", label: "Activity", icon: Icons.activity, end: false },
+] as const;
 
 export default function ProjectLayout() {
   const { projectId = "" } = useParams();
   const { data: project, error, isLoading } = useProject(projectId);
 
-  if (isLoading) return <p className="text-muted">Loading project…</p>;
+  if (isLoading) {
+    return (
+      <div className="space-y-3">
+        <div className="ui-skeleton h-4 w-24" />
+        <div className="ui-skeleton h-6 w-48" />
+        <div className="mt-8 grid gap-6 lg:grid-cols-[200px_1fr]">
+          <div className="space-y-2">
+            {[0, 1, 2, 3, 4].map((i) => (
+              <div key={i} className="ui-skeleton h-8 w-full" />
+            ))}
+          </div>
+          <div className="ui-skeleton h-64 w-full" />
+        </div>
+      </div>
+    );
+  }
+
   if (error || !project) {
     const msg = error instanceof ApiError ? error.message : "Project not found";
     return <ErrorBox message={msg} />;
@@ -22,22 +51,33 @@ export default function ProjectLayout() {
   const base = `/projects/${projectId}`;
 
   return (
-    <div className="flex gap-8">
-      <aside className="w-52 shrink-0">
+    <div className="flex flex-col gap-6 lg:flex-row lg:gap-10">
+      <aside className="w-full shrink-0 lg:w-[200px]">
         <div className="mb-4">
-          <div className="text-xs uppercase tracking-wide text-muted">Project</div>
-          <div className="truncate font-semibold">{project.name}</div>
+          <div className="ui-section-label">Project</div>
+          <div className="mt-1 truncate text-[15px] font-semibold tracking-tight text-fg">
+            {project.name}
+          </div>
         </div>
-        <nav className="flex flex-col gap-1">
-          <NavLink to={`${base}/connect`} className={sectionLink}>Connect</NavLink>
-          <NavLink to={base} end className={sectionLink}>Overview</NavLink>
-          <NavLink to={`${base}/endpoints`} className={sectionLink}>Endpoints</NavLink>
-          <NavLink to={`${base}/api-keys`} className={sectionLink}>API keys</NavLink>
-          <NavLink to={`${base}/events`} className={sectionLink}>Events</NavLink>
-          <NavLink to={`${base}/deliveries`} className={sectionLink}>Deliveries</NavLink>
-          <NavLink to={`${base}/activity`} className={sectionLink}>Activity</NavLink>
+
+        <nav className="flex gap-1 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible lg:pb-0">
+          {links.map((item) => {
+            const Icon = item.icon;
+            return (
+              <NavLink
+                key={item.label}
+                to={item.to ? `${base}/${item.to}` : base}
+                end={item.end}
+                className={sectionLink}
+              >
+                <Icon size={15} />
+                {item.label}
+              </NavLink>
+            );
+          })}
         </nav>
       </aside>
+
       <section className="min-w-0 flex-1">
         <Outlet />
       </section>

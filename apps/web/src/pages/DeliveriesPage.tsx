@@ -8,7 +8,7 @@ import ConfirmDialog from "../components/ConfirmDialog";
 import Drawer from "../components/Drawer";
 import EmptyState from "../components/EmptyState";
 import ErrorBox from "../components/ErrorBox";
-import { inputClass } from "../components/FormField";
+import { Icons } from "../components/Icons";
 import StatusBadge from "../components/StatusBadge";
 import { useAttempts, useDeliveries, useReplay } from "../hooks/useDeliveries";
 import { useEndpoints } from "../hooks/useEndpoints";
@@ -34,13 +34,18 @@ export default function DeliveriesPage() {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [selected, setSelected] = useState<Delivery | null>(null);
-  const [bulkPreview, setBulkPreview] = useState<{ endpointId: string; matched: number; willReplay: number; limit: number } | null>(null);
+  const [bulkPreview, setBulkPreview] = useState<{
+    endpointId: string;
+    matched: number;
+    willReplay: number;
+    limit: number;
+  } | null>(null);
 
   const filters = useMemo<Omit<DeliveryFilters, "cursor">>(() => {
     const fromIso = localToIso(from);
     const toIso = localToIso(to);
     const trimmedEventId = eventId.trim();
-  
+
     return {
       ...(status !== "" ? { status } : {}),
       ...(trimmedEventId ? { eventId: trimmedEventId } : {}),
@@ -58,49 +63,63 @@ export default function DeliveriesPage() {
   const attempts = useAttempts(projectId, selected?.id ?? null);
 
   const rows = data?.pages.flatMap((p) => p.data) ?? [];
-  const actionError = errorText(replayOne.error ?? replayEvent.error ?? replayDeadRun.error ?? replayDeadPreview.error);
+  const actionError = errorText(
+    replayOne.error ?? replayEvent.error ?? replayDeadRun.error ?? replayDeadPreview.error,
+  );
 
   async function openBulkPreview(): Promise<void> {
     if (!endpointId) return;
     const p = await replayDeadPreview.mutateAsync(endpointId);
-    setBulkPreview({ endpointId, matched: p.matched, willReplay: p.willReplay, limit: p.limit });
+    setBulkPreview({
+      endpointId,
+      matched: p.matched,
+      willReplay: p.willReplay,
+      limit: p.limit,
+    });
   }
 
   return (
-    <div className="space-y-6">
-      <header className="flex flex-wrap items-end justify-between gap-4">
+    <div className="space-y-5">
+      <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Deliveries</h1>
-          <p className="mt-1 text-sm text-muted">Every attempt to send an event to an endpoint.</p>
+          <h1 className="ui-page-title">Deliveries</h1>
+          <p className="ui-page-desc">Every attempt to send an event to an endpoint.</p>
         </div>
-        <div className="flex gap-2">
-          {endpointId && (
+        <div className="flex flex-wrap gap-2">
+          {endpointId ? (
             <button
               type="button"
-              onClick={() => { void openBulkPreview().catch(() => undefined); }}
+              onClick={() => {
+                void openBulkPreview().catch(() => undefined);
+              }}
               disabled={replayDeadPreview.isPending}
-              className="rounded-md border border-border px-3 py-2 text-sm hover:bg-border/40 disabled:opacity-50"
+              className="ui-btn-secondary"
             >
               {replayDeadPreview.isPending ? "Checking…" : "Replay dead for endpoint"}
             </button>
-          )}
+          ) : null}
           <button
             type="button"
-            onClick={() => { void refetch(); }}
-            className="rounded-md border border-border px-3 py-2 text-sm text-muted hover:bg-border/40 hover:text-white"
+            onClick={() => {
+              void refetch();
+            }}
+            className="ui-btn-secondary"
           >
+            <Icons.refresh size={14} />
             Refresh
           </button>
         </div>
       </header>
 
-      <div className="grid grid-cols-1 gap-3 rounded-xl border border-border bg-panel p-4 md:grid-cols-6">
-        <label className="block">
-          <span className="text-xs text-muted">Status</span>
+      <div className="ui-card grid grid-cols-1 gap-3 p-3 md:grid-cols-6">
+        <label className="block space-y-1">
+          <span className="text-[11px] font-medium text-muted">Status</span>
           <select
             value={status}
-            onChange={(e) => { setStatus(e.target.value as "" | DeliveryStatus); }}
-            className={inputClass}
+            onChange={(e) => {
+              setStatus(e.target.value as "" | DeliveryStatus);
+            }}
+            className="ui-input"
           >
             {STATUSES.map((s) => (
               <option key={s || "all"} value={s}>
@@ -109,12 +128,14 @@ export default function DeliveriesPage() {
             ))}
           </select>
         </label>
-        <label className="block">
-          <span className="text-xs text-muted">Endpoint</span>
+        <label className="block space-y-1">
+          <span className="text-[11px] font-medium text-muted">Endpoint</span>
           <select
             value={endpointId}
-            onChange={(e) => { setEndpointId(e.target.value); }}
-            className={inputClass}
+            onChange={(e) => {
+              setEndpointId(e.target.value);
+            }}
+            className="ui-input"
           >
             <option value="">All endpoints</option>
             {(endpoints.data?.data ?? []).map((ep) => (
@@ -124,25 +145,41 @@ export default function DeliveriesPage() {
             ))}
           </select>
         </label>
-        <label className="block">
-          <span className="text-xs text-muted">Event ID</span>
+        <label className="block space-y-1">
+          <span className="text-[11px] font-medium text-muted">Event ID</span>
           <input
             value={eventId}
-            onChange={(e) => { setEventId(e.target.value); }}
+            onChange={(e) => {
+              setEventId(e.target.value);
+            }}
             placeholder="cmw…"
-            className={`${inputClass} font-mono text-xs`}
+            className="ui-input ui-mono text-xs"
           />
         </label>
-        <label className="block">
-          <span className="text-xs text-muted">From</span>
-          <input type="datetime-local" value={from} onChange={(e) => { setFrom(e.target.value); }} className={inputClass} />
+        <label className="block space-y-1">
+          <span className="text-[11px] font-medium text-muted">From</span>
+          <input
+            type="datetime-local"
+            value={from}
+            onChange={(e) => {
+              setFrom(e.target.value);
+            }}
+            className="ui-input"
+          />
         </label>
-        <label className="block">
-          <span className="text-xs text-muted">To</span>
-          <input type="datetime-local" value={to} onChange={(e) => { setTo(e.target.value); }} className={inputClass} />
+        <label className="block space-y-1">
+          <span className="text-[11px] font-medium text-muted">To</span>
+          <input
+            type="datetime-local"
+            value={to}
+            onChange={(e) => {
+              setTo(e.target.value);
+            }}
+            className="ui-input"
+          />
         </label>
         <div className="flex items-end">
-          {filtersActive && (
+          {filtersActive ? (
             <button
               type="button"
               onClick={() => {
@@ -152,11 +189,11 @@ export default function DeliveriesPage() {
                 setFrom("");
                 setTo("");
               }}
-              className="w-full rounded-md border border-border px-3 py-2 text-sm text-muted hover:bg-border/40 hover:text-white"
+              className="ui-btn-secondary w-full"
             >
               Clear
             </button>
-          )}
+          ) : null}
         </div>
       </div>
 
@@ -164,8 +201,8 @@ export default function DeliveriesPage() {
 
       {isLoading ? (
         <div className="space-y-2">
-          {[0, 1, 2].map((i) => (
-            <div key={i} className="h-12 animate-pulse rounded-lg bg-panel" />
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="ui-skeleton h-12" />
           ))}
         </div>
       ) : rows.length === 0 ? (
@@ -176,12 +213,10 @@ export default function DeliveriesPage() {
               ? "Clear the filters or widen the date range."
               : "A delivery is created each time an event matches an endpoint. Send a test event to see one."
           }
+          icon={<Icons.delivery size={20} />}
           action={
             filtersActive ? undefined : (
-              <Link
-                to={`/projects/${projectId}/connect`}
-                className="rounded-md bg-accent px-3 py-2 text-sm font-medium text-white hover:bg-accent/90"
-              >
+              <Link to={`/projects/${projectId}/connect`} className="ui-btn-primary">
                 Send a test event
               </Link>
             )
@@ -189,55 +224,69 @@ export default function DeliveriesPage() {
         />
       ) : (
         <>
-          <div className="overflow-x-auto rounded-xl border border-border bg-panel">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b border-border text-xs uppercase tracking-wide text-muted">
+          <div className="ui-table-wrap">
+            <table className="ui-table">
+              <thead>
                 <tr>
-                  <th className="px-4 py-3 font-medium">Status</th>
-                  <th className="px-4 py-3 font-medium">Attempts</th>
-                  <th className="px-4 py-3 font-medium">Reason</th>
-                  <th className="px-4 py-3 font-medium">Event</th>
-                  <th className="px-4 py-3 font-medium">Created</th>
-                  <th className="px-4 py-3 text-right font-medium">Actions</th>
+                  <th>Status</th>
+                  <th>Attempts</th>
+                  <th>Reason</th>
+                  <th>Event</th>
+                  <th>Created</th>
+                  <th className="text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border">
+              <tbody>
                 {rows.map((d) => (
-                  <tr key={d.id} className="transition hover:bg-border/30">
-                    <td className="px-4 py-3">
+                  <tr key={d.id}>
+                    <td>
                       <button
                         type="button"
-                        onClick={() => { setSelected(d); }}
+                        onClick={() => {
+                          setSelected(d);
+                        }}
                         className="rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                       >
                         <StatusBadge status={d.status} />
                       </button>
                     </td>
-                    <td className="px-4 py-3 tabular-nums text-muted">{d.attemptCount}</td>
-                    <td className="px-4 py-3 text-muted">{d.deadReason ?? (d.replayOfId ? "replay" : "—")}</td>
-                    <td className="px-4 py-3">
-                      <Link to={`/projects/${projectId}/events/${d.eventId}`} className="font-mono text-xs text-accent hover:underline">
+                    <td className="tabular-nums text-fg-secondary">{d.attemptCount}</td>
+                    <td className="text-muted">
+                      {d.deadReason ?? (d.replayOfId ? "replay" : "—")}
+                    </td>
+                    <td>
+                      <Link
+                        to={`/projects/${projectId}/events/${d.eventId}`}
+                        className="ui-mono text-xs text-accent hover:underline"
+                      >
                         {d.eventId.slice(0, 12)}…
                       </Link>
                     </td>
-                    <td className="px-4 py-3 text-muted">{new Date(d.createdAt).toLocaleString()}</td>
-                    <td className="px-4 py-3 text-right">
+                    <td className="whitespace-nowrap text-muted">
+                      {new Date(d.createdAt).toLocaleString()}
+                    </td>
+                    <td className="text-right">
                       <div className="flex justify-end gap-1">
                         <button
                           type="button"
-                          onClick={() => { setSelected(d); }}
-                          className="rounded-md px-3 py-1.5 text-sm text-muted hover:bg-border/50 hover:text-white"
+                          onClick={() => {
+                            setSelected(d);
+                          }}
+                          className="ui-btn-ghost px-2 py-1 text-xs"
                         >
                           Inspect
                         </button>
-                        {d.status === "dead" && (
+                        {d.status === "dead" ? (
                           <ConfirmButton
                             label="Replay"
                             confirmLabel="Replay now"
                             disabled={replayOne.isPending}
-                            onConfirm={() => { replayOne.mutate(d.id); }}
+                            danger={false}
+                            onConfirm={() => {
+                              replayOne.mutate(d.id);
+                            }}
                           />
-                        )}
+                        ) : null}
                       </div>
                     </td>
                   </tr>
@@ -246,32 +295,37 @@ export default function DeliveriesPage() {
             </table>
           </div>
 
-          {hasNextPage && (
-            <div className="flex justify-center">
+          {hasNextPage ? (
+            <div className="flex justify-center pt-1">
               <button
                 type="button"
-                onClick={() => { void fetchNextPage(); }}
+                onClick={() => {
+                  void fetchNextPage();
+                }}
                 disabled={isFetchingNextPage}
-                className="rounded-md border border-border px-4 py-2 text-sm hover:bg-border/40 disabled:opacity-50"
+                className="ui-btn-secondary"
               >
                 {isFetchingNextPage ? "Loading…" : "Load more"}
               </button>
             </div>
-          )}
+          ) : null}
         </>
       )}
 
-      {/* Bulk replay (item 6): preview first, then confirm with the cap shown. */}
       <ConfirmDialog
         open={bulkPreview !== null}
         title="Replay dead deliveries?"
         confirmLabel={`Replay ${String(bulkPreview?.willReplay ?? 0)} deliveries`}
         busy={replayDeadRun.isPending}
-        onClose={() => { setBulkPreview(null); }}
+        onClose={() => {
+          setBulkPreview(null);
+        }}
         onConfirm={() => {
           if (!bulkPreview) return;
           replayDeadRun.mutate(bulkPreview.endpointId, {
-            onSettled: () => { setBulkPreview(null); },
+            onSettled: () => {
+              setBulkPreview(null);
+            },
           });
         }}
       >
@@ -281,15 +335,15 @@ export default function DeliveriesPage() {
         {bulkPreview && bulkPreview.matched > 0 && (
           <>
             <p>
-              <span className="font-semibold text-white">{String(bulkPreview.matched)}</span> dead
+              <span className="font-semibold text-fg">{String(bulkPreview.matched)}</span> dead
               deliveries match this endpoint.
               {bulkPreview.matched > bulkPreview.limit
                 ? ` Only the oldest ${String(bulkPreview.limit)} will be replayed per request; run it again for the rest.`
                 : " All of them will be replayed, oldest first."}
             </p>
             <p className="text-muted">
-              Each replay is a new delivery. Originals stay dead as a record. Your receiver will
-              get these again, so make sure it is ready to handle duplicates.
+              Each replay is a new delivery. Originals stay dead as a record. Your receiver will get
+              these again, so make sure it is ready to handle duplicates.
             </p>
           </>
         )}
@@ -298,16 +352,18 @@ export default function DeliveriesPage() {
       <Drawer
         open={selected !== null}
         title={selected ? `Delivery ${selected.id.slice(0, 12)}…` : ""}
-        onClose={() => { setSelected(null); }}
+        onClose={() => {
+          setSelected(null);
+        }}
       >
-        {selected && (
+        {selected ? (
           <DeliveryAttemptsView
             delivery={selected}
             attempts={attempts.data?.data}
             loading={attempts.isLoading}
             error={attempts.error}
           />
-        )}
+        ) : null}
       </Drawer>
     </div>
   );

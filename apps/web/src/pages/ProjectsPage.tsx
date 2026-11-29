@@ -5,9 +5,11 @@ import type { Project } from "../api/types";
 import ConfirmButton from "../components/ConfirmButton";
 import EmptyState from "../components/EmptyState";
 import ErrorBox from "../components/ErrorBox";
-import FormField, { inputClass } from "../components/FormField";
+import FormField from "../components/FormField";
+import { Icons } from "../components/Icons";
 import Modal from "../components/Modal";
 import { useProjectMutations, useProjects } from "../hooks/useProjects";
+import { timeAgo } from "../lib/format";
 
 function errorText(err: unknown): string | null {
   if (!err) return null;
@@ -42,7 +44,6 @@ export default function ProjectsPage() {
     e.preventDefault();
     const project = await create.mutateAsync(name.trim());
     setCreating(false);
-    // New projects go straight to Connect: the fastest path to a first delivery.
     navigate(`/projects/${project.id}/connect`);
   }
 
@@ -54,19 +55,16 @@ export default function ProjectsPage() {
   }
 
   return (
-    <div className="space-y-6">
-      <header className="flex flex-wrap items-end justify-between gap-4">
+    <div className="space-y-5">
+      <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Projects</h1>
-          <p className="mt-1 text-sm text-muted">
-            A project groups the events, endpoints and keys for one application.
+          <h1 className="ui-page-title">Projects</h1>
+          <p className="ui-page-desc">
+            A project groups the events, endpoints, and keys for one application.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={openCreate}
-          className="rounded-md bg-accent px-3 py-2 text-sm font-medium text-white hover:bg-accent/90"
-        >
+        <button type="button" onClick={openCreate} className="ui-btn-primary">
+          <Icons.plus size={15} />
           New project
         </button>
       </header>
@@ -74,46 +72,52 @@ export default function ProjectsPage() {
       <ErrorBox message={errorText(error) ?? mutationError} />
 
       {isLoading ? (
-        <div className="space-y-2">
-          {[0, 1].map((i) => (
-            <div key={i} className="h-16 animate-pulse rounded-xl bg-panel" />
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="ui-skeleton h-28" />
           ))}
         </div>
       ) : projects.length === 0 ? (
         <EmptyState
           title="Create your first project"
           body="Projects hold the keys and endpoints for one app. You will be guided through connecting it."
+          icon={<Icons.projects size={20} />}
           action={
-            <button
-              type="button"
-              onClick={openCreate}
-              className="rounded-md bg-accent px-3 py-2 text-sm font-medium text-white hover:bg-accent/90"
-            >
+            <button type="button" onClick={openCreate} className="ui-btn-primary">
+              <Icons.plus size={15} />
               New project
             </button>
           }
         />
       ) : (
-        <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-panel">
+        <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {projects.map((project) => (
-            <li key={project.id} className="flex items-center justify-between gap-4 px-5 py-4">
+            <li
+              key={project.id}
+              className="ui-card group flex flex-col p-4 transition-colors hover:border-border-strong"
+            >
               <Link to={`/projects/${project.id}`} className="min-w-0 flex-1">
-                <div className="truncate font-medium hover:text-accent">{project.name}</div>
-                <div className="mt-0.5 font-mono text-xs text-muted">{project.id}</div>
+                <div className="truncate text-[15px] font-semibold text-fg group-hover:text-accent">
+                  {project.name}
+                </div>
+                <div className="mt-1 text-xs text-muted">
+                  Updated {timeAgo(project.updatedAt)}
+                </div>
+                <div className="ui-mono mt-2 truncate text-[11px] text-faint">{project.id}</div>
               </Link>
-              <div className="flex shrink-0 items-center gap-1">
+              <div className="mt-4 flex flex-wrap items-center gap-1 border-t border-border pt-3">
                 <Link
                   to={`/projects/${project.id}/connect`}
-                  className="rounded-md px-3 py-1.5 text-sm text-accent hover:bg-accent/10"
+                  className="ui-btn-ghost px-2 py-1 text-xs text-accent"
                 >
                   Connect
                 </Link>
                 <button
                   type="button"
+                  className="ui-btn-ghost px-2 py-1 text-xs"
                   onClick={() => {
                     openRename(project);
                   }}
-                  className="rounded-md px-3 py-1.5 text-sm text-muted hover:bg-border/40 hover:text-white"
                 >
                   Rename
                 </button>
@@ -138,7 +142,12 @@ export default function ProjectsPage() {
           setCreating(false);
         }}
       >
-        <form onSubmit={(e) => void onCreate(e).catch(() => undefined)} className="space-y-4">
+        <form
+          onSubmit={(e) => {
+            void onCreate(e).catch(() => undefined);
+          }}
+          className="space-y-4"
+        >
           <ErrorBox message={errorText(create.error)} />
           <FormField label="Name">
             <input
@@ -150,13 +159,13 @@ export default function ProjectsPage() {
                 setName(e.target.value);
               }}
               placeholder="demo-shop"
-              className={inputClass}
+              className="ui-input"
             />
           </FormField>
           <button
             type="submit"
             disabled={create.isPending || name.trim().length === 0}
-            className="w-full rounded-md bg-accent px-3 py-2 text-sm font-medium text-white hover:bg-accent/90 disabled:opacity-50"
+            className="ui-btn-primary w-full"
           >
             {create.isPending ? "Creating…" : "Create project"}
           </button>
@@ -170,7 +179,12 @@ export default function ProjectsPage() {
           setEditing(null);
         }}
       >
-        <form onSubmit={(e) => void onRename(e).catch(() => undefined)} className="space-y-4">
+        <form
+          onSubmit={(e) => {
+            void onRename(e).catch(() => undefined);
+          }}
+          className="space-y-4"
+        >
           <ErrorBox message={errorText(rename.error)} />
           <FormField label="Name">
             <input
@@ -180,13 +194,13 @@ export default function ProjectsPage() {
               onChange={(e) => {
                 setName(e.target.value);
               }}
-              className={inputClass}
+              className="ui-input"
             />
           </FormField>
           <button
             type="submit"
             disabled={rename.isPending || name.trim().length === 0}
-            className="w-full rounded-md bg-accent px-3 py-2 text-sm font-medium text-white hover:bg-accent/90 disabled:opacity-50"
+            className="ui-btn-primary w-full"
           >
             {rename.isPending ? "Saving…" : "Save"}
           </button>

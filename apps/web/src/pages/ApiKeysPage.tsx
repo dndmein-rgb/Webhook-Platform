@@ -1,15 +1,16 @@
-
 import { useState, type FormEvent } from "react";
 import { useParams } from "react-router-dom";
 import { ApiError } from "../api/client";
 import type { ApiKeyScope } from "../api/types";
 import ConfirmButton from "../components/ConfirmButton";
+import EmptyState from "../components/EmptyState";
 import ErrorBox from "../components/ErrorBox";
-import FormField, { inputClass } from "../components/FormField";
+import FormField from "../components/FormField";
+import { Icons } from "../components/Icons";
 import Modal from "../components/Modal";
 import SecretOnce from "../components/SecretOnce";
 import StatusBadge from "../components/StatusBadge";
-import { useApiKeyMutations, useApiKeys } from "../hooks/useApiKeys.js";
+import { useApiKeyMutations, useApiKeys } from "../hooks/useApiKeys";
 
 const SCOPES: { value: ApiKeyScope; help: string }[] = [
   { value: "events:write", help: "Send events to this project" },
@@ -18,22 +19,12 @@ const SCOPES: { value: ApiKeyScope; help: string }[] = [
 
 function errorText(err: unknown): string | null {
   if (!err) return null;
-
-  return err instanceof ApiError
-    ? err.message
-    : "Something went wrong";
+  return err instanceof ApiError ? err.message : "Something went wrong";
 }
 
-function keyState(k: {
-  revokedAt: string | null;
-  expiresAt: string | null;
-}): string {
+function keyState(k: { revokedAt: string | null; expiresAt: string | null }): string {
   if (k.revokedAt) return "revoked";
-
-  if (k.expiresAt && new Date(k.expiresAt) <= new Date()) {
-    return "expired";
-  }
-
+  if (k.expiresAt && new Date(k.expiresAt) <= new Date()) return "expired";
   return "active";
 }
 
@@ -58,108 +49,85 @@ export default function ApiKeysPage() {
 
   function toggleScope(scope: ApiKeyScope): void {
     setScopes((current) =>
-      current.includes(scope)
-        ? current.filter((s) => s !== scope)
-        : [...current, scope],
+      current.includes(scope) ? current.filter((s) => s !== scope) : [...current, scope],
     );
   }
 
-  async function onCreate(
-    e: FormEvent<HTMLFormElement>,
-  ): Promise<void> {
+  async function onCreate(e: FormEvent<HTMLFormElement>): Promise<void> {
     e.preventDefault();
-
     const created = await create.mutateAsync({
       name: name.trim(),
       scopes,
-      // datetime-local has no timezone; convert to an ISO instant for the API.
-      expiresAt: expiresAt
-        ? new Date(expiresAt).toISOString()
-        : null,
+      expiresAt: expiresAt ? new Date(expiresAt).toISOString() : null,
     });
-
     setCreating(false);
     setIssued(created.key);
   }
 
-  function handleCreate(e: FormEvent<HTMLFormElement>): void {
-    void onCreate(e).catch(() => {
-      // Mutation error is exposed through create.error.
-    });
-  }
-
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
+    <div className="space-y-5">
+      <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold">API keys</h1>
-          <p className="text-sm text-muted">
-            Keys authenticate server-to-server requests to this project.
-          </p>
+          <h1 className="ui-page-title">API keys</h1>
+          <p className="ui-page-desc">Authenticate event ingest and automation against this project.</p>
         </div>
-
-        <button
-          onClick={openCreate}
-          className="rounded-md bg-accent px-3 py-2 text-sm font-medium text-white"
-        >
-          New API key
+        <button type="button" onClick={openCreate} className="ui-btn-primary">
+          <Icons.plus size={14} />
+          Create key
         </button>
-      </div>
+      </header>
 
-      <ErrorBox message={errorText(error) ?? errorText(revoke.error)} />
+      <ErrorBox message={errorText(error)} />
 
       {isLoading ? (
-        <p className="text-muted">Loading keys…</p>
-      ) : keys.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-border p-10 text-center text-muted">
-          No API keys yet.
+        <div className="space-y-2">
+          {[0, 1].map((i) => (
+            <div key={i} className="ui-skeleton h-14" />
+          ))}
         </div>
+      ) : keys.length === 0 ? (
+        <EmptyState
+          title="No API keys"
+          body="Create a key to send events from your services."
+          icon={<Icons.key size={20} />}
+          action={
+            <button type="button" onClick={openCreate} className="ui-btn-primary">
+              <Icons.plus size={14} />
+              Create key
+            </button>
+          }
+        />
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-border bg-panel">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-border text-muted">
+        <div className="ui-table-wrap">
+          <table className="ui-table">
+            <thead>
               <tr>
-                <th className="px-4 py-3 font-medium">Name</th>
-                <th className="px-4 py-3 font-medium">Prefix</th>
-                <th className="px-4 py-3 font-medium">Scopes</th>
-                <th className="px-4 py-3 font-medium">Last used</th>
-                <th className="px-4 py-3 font-medium">State</th>
-                <th className="px-4 py-3 text-right font-medium">Actions</th>
+                <th>Name</th>
+                <th>Prefix</th>
+                <th>Scopes</th>
+                <th>Status</th>
+                <th>Last used</th>
+                <th className="text-right">Actions</th>
               </tr>
             </thead>
-
-            <tbody className="divide-y divide-border">
+            <tbody>
               {keys.map((k) => {
                 const state = keyState(k);
-
                 return (
                   <tr key={k.id}>
-                    <td className="px-4 py-3 font-medium">
-                      {k.name}
-                    </td>
-
-                    <td className="px-4 py-3 font-mono text-xs text-muted">
-                      whk_live_{k.prefix}_…
-                    </td>
-
-                    <td className="px-4 py-3 text-muted">
+                    <td className="font-medium text-fg">{k.name}</td>
+                    <td className="ui-mono text-xs text-muted">{k.prefix}…</td>
+                    <td className="ui-mono text-[11px] text-fg-secondary">
                       {k.scopes.join(", ")}
                     </td>
-
-                    <td className="px-4 py-3 text-muted">
-                      {k.lastUsedAt
-                        ? new Date(k.lastUsedAt).toLocaleString()
-                        : "never"}
+                    <td>
+                      <StatusBadge status={state === "active" ? "active" : state === "expired" ? "paused" : "disabled"} />
                     </td>
-
-                    <td className="px-4 py-3">
-                      <StatusBadge
-                        status={state === "active" ? "active" : "disabled"}
-                      />
+                    <td className="text-muted">
+                      {k.lastUsedAt ? new Date(k.lastUsedAt).toLocaleString() : "Never"}
                     </td>
-
-                    <td className="px-4 py-3 text-right">
-                      {state === "active" && (
+                    <td className="text-right">
+                      {state === "active" ? (
                         <ConfirmButton
                           label="Revoke"
                           confirmLabel="Revoke key"
@@ -168,6 +136,8 @@ export default function ApiKeysPage() {
                             revoke.mutate(k.id);
                           }}
                         />
+                      ) : (
+                        <span className="text-xs text-faint">—</span>
                       )}
                     </td>
                   </tr>
@@ -178,16 +148,14 @@ export default function ApiKeysPage() {
         </div>
       )}
 
-      <Modal
-        open={creating}
-        title="New API key"
-        onClose={() => {
-          setCreating(false);
-        }}
-      >
-        <form onSubmit={handleCreate} className="space-y-4">
+      <Modal open={creating} title="Create API key" onClose={() => {setCreating(false)}}>
+        <form
+          onSubmit={(e) => {
+            void onCreate(e).catch(() => undefined);
+          }}
+          className="space-y-4"
+        >
           <ErrorBox message={errorText(create.error)} />
-
           <FormField label="Name">
             <input
               required
@@ -197,37 +165,28 @@ export default function ApiKeysPage() {
                 setName(e.target.value);
               }}
               placeholder="orders-service"
-              className={inputClass}
+              className="ui-input"
             />
           </FormField>
-
           <fieldset className="space-y-2">
-            <legend className="text-sm text-muted">Scopes</legend>
-
+            <legend className="text-[13px] font-medium text-fg-secondary">Scopes</legend>
             {SCOPES.map((s) => (
-              <label
-                key={s.value}
-                className="flex items-start gap-3 text-sm"
-              >
+              <label key={s.value} className="flex items-start gap-3 text-sm">
                 <input
                   type="checkbox"
                   checked={scopes.includes(s.value)}
                   onChange={() => {
                     toggleScope(s.value);
                   }}
-                  className="mt-1 accent-accent"
+                  className="mt-1 accent-[var(--color-accent)]"
                 />
-
                 <span>
-                  <span className="font-mono">{s.value}</span>
-                  <span className="block text-xs text-muted">
-                    {s.help}
-                  </span>
+                  <span className="ui-mono text-xs">{s.value}</span>
+                  <span className="block text-xs text-muted">{s.help}</span>
                 </span>
               </label>
             ))}
           </fieldset>
-
           <FormField label="Expires (optional)">
             <input
               type="datetime-local"
@@ -235,41 +194,22 @@ export default function ApiKeysPage() {
               onChange={(e) => {
                 setExpiresAt(e.target.value);
               }}
-              className={inputClass}
+              className="ui-input"
             />
           </FormField>
-
           <button
             type="submit"
-            disabled={
-              create.isPending ||
-              name.trim().length === 0 ||
-              scopes.length === 0
-            }
-            className="w-full rounded-md bg-accent px-3 py-2 text-sm font-medium text-white disabled:opacity-50"
+            disabled={create.isPending || name.trim().length === 0 || scopes.length === 0}
+            className="ui-btn-primary w-full"
           >
             {create.isPending ? "Creating…" : "Create key"}
           </button>
         </form>
       </Modal>
 
-      <Modal
-        open={issued !== null}
-        title="API key created"
-        onClose={() => {
-          setIssued(null);
-        }}
-      >
-        {issued && (
-          <SecretOnce label="API key" value={issued} />
-        )}
-
-        <button
-          onClick={() => {
-            setIssued(null);
-          }}
-          className="mt-4 w-full rounded-md border border-border px-3 py-2 text-sm hover:bg-border/50"
-        >
+      <Modal open={issued !== null} title="API key created" onClose={() => {setIssued(null)}}>
+        {issued ? <SecretOnce label="API key" value={issued} /> : null}
+        <button type="button" onClick={() => {setIssued(null)}} className="ui-btn-secondary mt-4 w-full">
           I have saved it
         </button>
       </Modal>

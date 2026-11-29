@@ -1,111 +1,91 @@
-
-import { useState, type FormEvent } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { useAuth } from "../auth/AuthContext";
+import {type FormEvent, useState } from "react";
+import { Link, Navigate, useNavigate } from "react-router-dom";
 import { ApiError } from "../api/client";
+import { useAuth } from "../auth/AuthContext";
 import ErrorBox from "../components/ErrorBox";
+import FormField from "../components/FormField";
+import { Icons } from "../components/Icons";
 
 export default function RegisterPage() {
-  const { register, login } = useAuth();
+  const { user, register } = useAuth();
   const navigate = useNavigate();
-
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState(false);
 
-  async function onSubmit(
-    e: FormEvent<HTMLFormElement>,
-  ): Promise<void> {
+  if (user) return <Navigate to="/projects" replace />;
+
+  async function onSubmit(e: FormEvent): Promise<void> {
     e.preventDefault();
     setError(null);
-    setBusy(true);
-
+    setPending(true);
     try {
-      await register(email, password);
-      await login(email, password);
-
-      navigate("/projects", { replace: true });
-    } catch (err: unknown) {
-      setError(
-        err instanceof ApiError
-          ? err.message
-          : "Something went wrong",
-      );
+      await register(email.trim(), password);
+      navigate("/projects");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Registration failed");
     } finally {
-      setBusy(false);
+      setPending(false);
     }
   }
 
-  function handleSubmit(e: FormEvent<HTMLFormElement>): void {
-    void onSubmit(e).catch((err: unknown) => {
-      setError(
-        err instanceof ApiError
-          ? err.message
-          : "Something went wrong",
-      );
-      setBusy(false);
-    });
-  }
-
   return (
-    <div className="flex min-h-screen items-center justify-center p-6">
+    <div className="flex min-h-screen flex-col items-center justify-center px-4">
+      <div className="mb-8 flex flex-col items-center">
+        <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-accent text-white shadow-md">
+          <Icons.logo size={20} />
+        </div>
+        <h1 className="text-lg font-semibold tracking-tight">Create account</h1>
+        <p className="mt-1 text-sm text-muted">Start delivering webhooks with confidence</p>
+      </div>
+
       <form
-        onSubmit={handleSubmit}
-        className="w-full max-w-sm space-y-4 rounded-xl border border-border bg-panel p-6"
+        onSubmit={(e) => {
+          void onSubmit(e);
+        }}
+        className="ui-card w-full max-w-[380px] space-y-4 p-6"
       >
-        <h1 className="text-xl font-semibold">Create account</h1>
-
         <ErrorBox message={error} />
-
-        <label className="block text-sm">
-          <span className="text-muted">Email</span>
-
+        <FormField label="Email">
           <input
             type="email"
             required
             autoComplete="email"
+            autoFocus
             value={email}
             onChange={(e) => {
               setEmail(e.target.value);
             }}
-            className="mt-1 w-full rounded-md border border-border bg-bg px-3 py-2 outline-none focus:border-accent"
+            className="ui-input"
+            placeholder="you@company.com"
           />
-        </label>
-
-        <label className="block text-sm">
-          <span className="text-muted">
-            Password (min 10 characters)
-          </span>
-
+        </FormField>
+        <FormField label="Password" hint="At least 12 characters recommended.">
           <input
             type="password"
             required
-            minLength={10}
+            minLength={8}
             autoComplete="new-password"
             value={password}
             onChange={(e) => {
               setPassword(e.target.value);
             }}
-            className="mt-1 w-full rounded-md border border-border bg-bg px-3 py-2 outline-none focus:border-accent"
+            className="ui-input"
+            placeholder="••••••••••••"
           />
-        </label>
-
-        <button
-          type="submit"
-          disabled={busy}
-          className="w-full rounded-md bg-accent px-3 py-2 text-sm font-medium text-white disabled:opacity-50"
-        >
-          {busy ? "Creating…" : "Create account"}
+        </FormField>
+        <button type="submit" disabled={pending} className="ui-btn-primary w-full">
+          {pending ? "Creating…" : "Create account"}
         </button>
-
-        <p className="text-center text-sm text-muted">
-          Have an account?{" "}
-          <Link to="/login" className="text-accent">
-            Sign in
-          </Link>
-        </p>
       </form>
+
+      <p className="mt-6 text-sm text-muted">
+        Already have an account?{" "}
+        <Link to="/login" className="font-medium text-accent hover:text-accent-hover">
+          Sign in
+        </Link>
+      </p>
     </div>
   );
 }

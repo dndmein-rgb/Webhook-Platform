@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ApiError } from "../api/client";
 import type { Endpoint } from "../api/types";
@@ -8,7 +8,8 @@ import Drawer from "../components/Drawer";
 import EmptyState from "../components/EmptyState";
 import EndpointHealth from "../components/EndpointHealth";
 import ErrorBox from "../components/ErrorBox";
-import FormField, { inputClass } from "../components/FormField";
+import FormField from "../components/FormField";
+import { Icons } from "../components/Icons";
 import Modal from "../components/Modal";
 import SecretOnce from "../components/SecretOnce";
 import StatusBadge from "../components/StatusBadge";
@@ -32,8 +33,18 @@ const SUBSCRIPTION_HELP =
   "Use * for everything, order.* for order.created and order.paid, or an exact type like test.ping.";
 
 function parseTypes(raw: string): string[] {
-  return raw.split(",").map((s) => s.trim()).filter(Boolean);
+  return raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
 }
+
+interface EndpointFormState  {
+  url: string;
+  eventTypes: string;
+  timeoutMs: number;
+  rateLimit: string;
+};
 
 export default function EndpointsPage() {
   const { projectId = "" } = useParams();
@@ -46,9 +57,16 @@ export default function EndpointsPage() {
   const [toDelete, setToDelete] = useState<Endpoint | null>(null);
   const [toRotate, setToRotate] = useState<Endpoint | null>(null);
   const [integration, setIntegration] = useState<Endpoint | null>(null);
-  const [secret, setSecret] = useState<{ title: string; value: string; note?: string } | null>(null);
+  const [secret, setSecret] = useState<{ title: string; value: string; note?: string } | null>(
+    null,
+  );
 
-  const [form, setForm] = useState({ url: "", eventTypes: "*", timeoutMs: 10_000, rateLimit: "" });
+  const [form, setForm] = useState<EndpointFormState>({
+    url: "",
+    eventTypes: "*",
+    timeoutMs: 10_000,
+    rateLimit: "",
+  });
 
   const endpoints = data?.data ?? [];
   const actionError = errorText(
@@ -112,28 +130,25 @@ export default function EndpointsPage() {
   }
 
   return (
-    <div className="space-y-6">
-      <header className="flex flex-wrap items-end justify-between gap-4">
+    <div className="space-y-5">
+      <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Endpoints</h1>
-          <p className="mt-1 text-sm text-muted">Receivers that get signed webhook deliveries.</p>
+          <h1 className="ui-page-title">Endpoints</h1>
+          <p className="ui-page-desc">Receivers that get signed webhook deliveries.</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button
             type="button"
             disabled={test.isPending || endpoints.length === 0}
             onClick={() => {
               test.mutate();
             }}
-            className="rounded-md border border-border px-3 py-2 text-sm hover:bg-border/40 disabled:opacity-50"
+            className="ui-btn-secondary"
           >
             {test.isPending ? "Sending…" : "Send test event"}
           </button>
-          <button
-            type="button"
-            onClick={openCreate}
-            className="rounded-md bg-accent px-3 py-2 text-sm font-medium text-white hover:bg-accent/90"
-          >
+          <button type="button" onClick={openCreate} className="ui-btn-primary">
+            <Icons.plus size={14} />
             New endpoint
           </button>
         </div>
@@ -141,77 +156,78 @@ export default function EndpointsPage() {
 
       <ErrorBox message={errorText(error) ?? actionError ?? errorText(test.error)} />
 
-      {test.data && (
-        <div className="flex items-center justify-between rounded-lg border border-ok/30 bg-ok/10 px-4 py-3 text-sm text-ok">
+      {test.data ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-ok/30 bg-ok-muted px-4 py-3 text-sm text-ok">
           <span>Test event accepted. Confirm it arrived on the Connect page.</span>
           <Link to={`/projects/${projectId}/connect`} className="font-medium underline">
             View delivery
           </Link>
         </div>
-      )}
+      ) : null}
 
       {isLoading ? (
         <div className="space-y-2">
           {[0, 1].map((i) => (
-            <div key={i} className="h-20 animate-pulse rounded-xl bg-panel" />
+            <div key={i} className="ui-skeleton h-20" />
           ))}
         </div>
       ) : endpoints.length === 0 ? (
         <EmptyState
           title="No endpoints yet"
           body="An endpoint is a URL in your app that receives signed webhooks. Add one, then send a test event."
+          icon={<Icons.endpoint size={20} />}
           action={
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={openCreate}
-                className="rounded-md bg-accent px-3 py-2 text-sm font-medium text-white hover:bg-accent/90"
-              >
+            <div className="flex flex-wrap justify-center gap-2">
+              <button type="button" onClick={openCreate} className="ui-btn-primary">
+                <Icons.plus size={14} />
                 Add endpoint
               </button>
-              <Link
-                to={`/projects/${projectId}/connect`}
-                className="rounded-md border border-border px-3 py-2 text-sm hover:bg-border/40"
-              >
+              <Link to={`/projects/${projectId}/connect`} className="ui-btn-secondary">
                 Open connect guide
               </Link>
             </div>
           }
         />
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-border bg-panel">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-border text-xs uppercase tracking-wide text-muted">
+        <div className="ui-table-wrap">
+          <table className="ui-table">
+            <thead>
               <tr>
-                <th className="px-4 py-3 font-medium">Endpoint</th>
-                <th className="px-4 py-3 font-medium">Subscribes to</th>
-                <th className="px-4 py-3 font-medium">Health</th>
-                <th className="px-4 py-3 font-medium">Status</th>
-                <th className="px-4 py-3 text-right font-medium">Actions</th>
+                <th>Endpoint</th>
+                <th>Subscribes to</th>
+                <th>Health</th>
+                <th>Status</th>
+                <th className="text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-border align-top">
+            <tbody>
               {endpoints.map((ep) => {
                 const gets = receivesEvent(ep.eventTypes, TEST_EVENT_TYPE);
                 return (
-                  <tr key={ep.id} className="hover:bg-border/20">
-                    <td className="max-w-xs px-4 py-3">
-                      <div className="truncate font-mono text-xs">{ep.url}</div>
+                  <tr key={ep.id}>
+                    <td className="max-w-xs align-top">
+                      <div className="ui-mono truncate text-xs text-fg">{ep.url}</div>
                       <div className="mt-0.5 text-xs text-muted">timeout {fmtMs(ep.timeoutMs)}</div>
                     </td>
-                    <td className="px-4 py-3">
-                      <div className="text-muted">{ep.eventTypes.join(", ")}</div>
-                      <div className={`mt-1 text-xs ${gets ? "text-ok" : "text-amber-300"}`}>
+                    <td className="align-top">
+                      <div className="ui-mono text-xs text-fg-secondary">
+                        {ep.eventTypes.join(", ")}
+                      </div>
+                      <div className={`mt-1 text-xs ${gets ? "text-ok" : "text-warn"}`}>
                         {gets ? "receives test.ping" : "does not receive test.ping"}
                       </div>
                     </td>
-                    <td className="px-4 py-3">
-                      <EndpointHealth projectId={projectId} endpointId={ep.id} status={ep.status} />
+                    <td className="align-top">
+                      <EndpointHealth
+                        projectId={projectId}
+                        endpointId={ep.id}
+                        status={ep.status}
+                      />
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="align-top">
                       <StatusBadge status={ep.status} />
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="align-top">
                       <div className="flex flex-wrap justify-end gap-1">
                         {ep.status === "user_paused" ? (
                           <button
@@ -220,7 +236,7 @@ export default function EndpointsPage() {
                               resume.mutate(ep.id);
                             }}
                             disabled={resume.isPending}
-                            className="rounded-md px-2.5 py-1.5 text-sm hover:bg-border/40"
+                            className="ui-btn-ghost px-2 py-1 text-xs"
                           >
                             Resume
                           </button>
@@ -231,7 +247,7 @@ export default function EndpointsPage() {
                               pause.mutate(ep.id);
                             }}
                             disabled={pause.isPending}
-                            className="rounded-md px-2.5 py-1.5 text-sm hover:bg-border/40"
+                            className="ui-btn-ghost px-2 py-1 text-xs"
                           >
                             Pause
                           </button>
@@ -241,7 +257,7 @@ export default function EndpointsPage() {
                           onClick={() => {
                             openEdit(ep);
                           }}
-                          className="rounded-md px-2.5 py-1.5 text-sm hover:bg-border/40"
+                          className="ui-btn-ghost px-2 py-1 text-xs"
                         >
                           Edit
                         </button>
@@ -250,7 +266,7 @@ export default function EndpointsPage() {
                           onClick={() => {
                             setIntegration(ep);
                           }}
-                          className="rounded-md px-2.5 py-1.5 text-sm text-accent hover:bg-accent/10"
+                          className="ui-btn-ghost px-2 py-1 text-xs text-accent"
                         >
                           Verify code
                         </button>
@@ -259,7 +275,7 @@ export default function EndpointsPage() {
                           onClick={() => {
                             setToRotate(ep);
                           }}
-                          className="rounded-md px-2.5 py-1.5 text-sm hover:bg-border/40"
+                          className="ui-btn-ghost px-2 py-1 text-xs"
                         >
                           Rotate secret
                         </button>
@@ -268,7 +284,7 @@ export default function EndpointsPage() {
                           onClick={() => {
                             setToDelete(ep);
                           }}
-                          className="rounded-md px-2.5 py-1.5 text-sm text-danger hover:bg-danger/10"
+                          className="ui-btn-ghost px-2 py-1 text-xs text-danger"
                         >
                           Delete
                         </button>
@@ -282,25 +298,34 @@ export default function EndpointsPage() {
         </div>
       )}
 
-      {/* Create */}
-      <Modal open={creating} title="New endpoint" onClose={() => { setCreating(false); }}>
+      <Modal
+        open={creating}
+        title="New endpoint"
+        onClose={() => {
+          setCreating(false);
+        }}
+        wide
+      >
         <EndpointForm
           form={form}
           setForm={setForm}
-          onSubmit={(e) => void onCreate(e).catch(() => undefined)}
+          onSubmit={(e) => {
+            void onCreate(e).catch(() => undefined);
+          }}
           busy={create.isPending}
           error={errorText(create.error)}
           submitLabel="Create endpoint"
         />
       </Modal>
 
-      {/* Edit (item 4) */}
       <Drawer
         open={editing !== null}
         title="Edit endpoint"
-        onClose={() => { setEditing(null); }}
+        onClose={() => {
+          setEditing(null);
+        }}
       >
-        {editing && (
+        {editing ? (
           <div className="space-y-5">
             <p className="text-sm text-muted">
               Changes apply to new deliveries immediately. Deliveries already queued keep their
@@ -310,49 +335,58 @@ export default function EndpointsPage() {
             <EndpointForm
               form={form}
               setForm={setForm}
-              onSubmit={(e) => void onUpdate(e).catch(() => undefined)}
+              onSubmit={(e) => {
+                void onUpdate(e).catch(() => undefined);
+              }}
               busy={update.isPending}
               error={errorText(update.error)}
               submitLabel="Save changes"
             />
           </div>
-        )}
+        ) : null}
       </Drawer>
 
-      {/* Delete with cost (item 5) */}
       <ConfirmDialog
         open={toDelete !== null}
         title="Delete endpoint?"
         confirmLabel="Delete endpoint and history"
         danger
         busy={remove.isPending}
-        onClose={() => { setToDelete(null); }}
+        onClose={() => {
+          setToDelete(null);
+        }}
         onConfirm={() => {
           if (!toDelete) return;
-          remove.mutate(toDelete.id, { onSettled: () => { setToDelete(null); } });
+          remove.mutate(toDelete.id, {
+            onSettled: () => {
+              setToDelete(null);
+            },
+          });
         }}
       >
         <p>
-          This permanently deletes <span className="font-mono text-xs">{toDelete?.url}</span>.
+          This permanently deletes{" "}
+          <span className="ui-mono text-xs text-fg">{toDelete?.url}</span>.
         </p>
         <ul className="list-disc space-y-1 pl-5 text-muted">
           <li>Its signing secret stops working immediately.</li>
           <li>All deliveries and attempt history for this endpoint are removed.</li>
           <li>Queued deliveries are cancelled and cannot be recovered.</li>
         </ul>
-        <p className="text-muted">
-          To stop deliveries without losing history, pause the endpoint instead.
-        </p>
+        <p className="text-muted">To stop deliveries without losing history, pause the endpoint instead.</p>
       </ConfirmDialog>
 
-      {/* Rotate with grace explanation (item 3) */}
       <ConfirmDialog
         open={toRotate !== null}
         title="Rotate signing secret?"
         confirmLabel="Rotate secret"
         busy={rotate.isPending}
-        onClose={() => { setToRotate(null); }}
-        onConfirm={() => void onRotateConfirmed().catch(() => undefined)}
+        onClose={() => {
+          setToRotate(null);
+        }}
+        onConfirm={() => {
+          void onRotateConfirmed().catch(() => undefined);
+        }}
       >
         <p>
           Lost your secret, or need to change it? Rotation issues a new secret that you can see
@@ -368,41 +402,46 @@ export default function EndpointsPage() {
       <Modal
         open={secret !== null}
         title={secret?.title ?? ""}
-        onClose={() => { setSecret(null); }}
+        onClose={() => {
+          setSecret(null);
+        }}
       >
-        {secret && (
+        {secret ? (
           <div className="space-y-4">
             <SecretOnce label="signing secret" value={secret.value} />
-            {secret.note && <p className="text-sm text-muted">{secret.note}</p>}
+            {secret.note ? <p className="text-sm text-muted">{secret.note}</p> : null}
             <button
               type="button"
-              onClick={() => { setSecret(null); }}
-              className="w-full rounded-md border border-border px-3 py-2 text-sm hover:bg-border/40"
+              onClick={() => {
+                setSecret(null);
+              }}
+              className="ui-btn-secondary w-full"
             >
               I have saved it
             </button>
           </div>
-        )}
+        ) : null}
       </Modal>
 
-      {/* Verify code */}
       <Drawer
         open={integration !== null}
         title="Verify code"
-        onClose={() => { setIntegration(null); }}
+        onClose={() => {
+          setIntegration(null);
+        }}
       >
-        {integration && (
+        {integration ? (
           <div className="space-y-6">
             <div>
-              <p className="text-xs uppercase tracking-wide text-muted">Endpoint</p>
-              <code className="mt-1 block break-all font-mono text-xs">{integration.url}</code>
+              <p className="ui-section-label">Endpoint</p>
+              <code className="ui-mono mt-1 block break-all text-xs text-fg">{integration.url}</code>
             </div>
             <div className="rounded-lg border border-border bg-bg p-4 text-sm text-muted">
               <p>
                 Lost your signing secret? It cannot be shown again. Use{" "}
-                <span className="text-white">Rotate secret</span> to issue a new one. The old
-                secret keeps working during the grace window so your app can switch over without
-                dropping deliveries.
+                <span className="text-fg">Rotate secret</span> to issue a new one. The old secret
+                keeps working during the grace window so your app can switch over without dropping
+                deliveries.
               </p>
               <button
                 type="button"
@@ -410,7 +449,7 @@ export default function EndpointsPage() {
                   setIntegration(null);
                   setToRotate(integration);
                 }}
-                className="mt-3 rounded-md border border-border px-3 py-1.5 text-xs text-white hover:bg-border/40"
+                className="ui-btn-secondary mt-3 text-xs"
               >
                 Rotate secret
               </button>
@@ -422,7 +461,7 @@ export default function EndpointsPage() {
               ]}
             />
           </div>
-        )}
+        ) : null}
       </Drawer>
     </div>
   );
@@ -436,8 +475,8 @@ function EndpointForm({
   error,
   submitLabel,
 }: {
-  form: { url: string; eventTypes: string; timeoutMs: number; rateLimit: string };
-  setForm: React.Dispatch<React.SetStateAction<typeof form>>;
+  form: EndpointFormState;
+  setForm: Dispatch<SetStateAction<EndpointFormState>>;
   onSubmit: (e: FormEvent<HTMLFormElement>) => void;
   busy: boolean;
   error: string | null;
@@ -452,19 +491,22 @@ function EndpointForm({
           type="url"
           autoFocus
           value={form.url}
-          onChange={(e) => { setForm((f) => ({ ...f, url: e.target.value })); }}
+          onChange={(e) => {
+            setForm((f) => ({ ...f, url: e.target.value }));
+          }}
           placeholder="https://your-app.example.com/api/webhooks/platform"
-          className={inputClass}
+          className="ui-input"
         />
       </FormField>
-      <FormField label="Event types (comma separated)">
+      <FormField label="Event types (comma separated)" hint={SUBSCRIPTION_HELP}>
         <input
           required
           value={form.eventTypes}
-          onChange={(e) => { setForm((f) => ({ ...f, eventTypes: e.target.value })); }}
-          className={inputClass}
+          onChange={(e) => {
+            setForm((f) => ({ ...f, eventTypes: e.target.value }));
+          }}
+          className="ui-input ui-mono text-xs"
         />
-        <span className="mt-1 block text-xs text-muted">{SUBSCRIPTION_HELP}</span>
       </FormField>
       <div className="grid grid-cols-2 gap-4">
         <FormField label="Timeout (ms)">
@@ -473,8 +515,10 @@ function EndpointForm({
             min={1000}
             max={30000}
             value={form.timeoutMs}
-            onChange={(e) => { setForm((f) => ({ ...f, timeoutMs: Number(e.target.value) })); }}
-            className={inputClass}
+            onChange={(e) => {
+              setForm((f) => ({ ...f, timeoutMs: Number(e.target.value) }));
+            }}
+            className="ui-input"
           />
         </FormField>
         <FormField label="Rate limit / min">
@@ -484,16 +528,14 @@ function EndpointForm({
             max={100000}
             value={form.rateLimit}
             placeholder="none"
-            onChange={(e) => { setForm((f) => ({ ...f, rateLimit: e.target.value })); }}
-            className={inputClass}
+            onChange={(e) => {
+              setForm((f) => ({ ...f, rateLimit: e.target.value }));
+            }}
+            className="ui-input"
           />
         </FormField>
       </div>
-      <button
-        type="submit"
-        disabled={busy}
-        className="w-full rounded-md bg-accent px-3 py-2 text-sm font-medium text-white hover:bg-accent/90 disabled:opacity-50"
-      >
+      <button type="submit" disabled={busy} className="ui-btn-primary w-full">
         {busy ? "Saving…" : submitLabel}
       </button>
     </form>

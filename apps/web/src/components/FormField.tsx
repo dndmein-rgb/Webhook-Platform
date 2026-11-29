@@ -1,13 +1,24 @@
 import type { ReactNode } from "react";
 
-export const inputClass =
-  "mt-1 w-full rounded-md border border-border bg-bg px-3 py-2 text-sm outline-none transition placeholder:text-muted/60 focus:border-accent focus:ring-2 focus:ring-accent/30";
+/** Prefer the global `.ui-input` class; kept for existing imports. */
+export const inputClass = "ui-input mt-1";
 
-export default function FormField({ label, children }: { label: string; children: ReactNode }) {
+export default function FormField({
+  label,
+  children,
+  hint,
+  htmlFor,
+}: {
+  label: string;
+  children: ReactNode;
+  hint?: string;
+  htmlFor?: string;
+}) {
   return (
-    <label className="block text-sm">
-      <span className="text-muted">{label}</span>
+    <label className="block space-y-1.5" htmlFor={htmlFor}>
+      <span className="block text-[13px] font-medium text-fg-secondary">{label}</span>
       {children}
+      {hint ? <span className="block text-xs text-faint">{hint}</span> : null}
     </label>
   );
 }

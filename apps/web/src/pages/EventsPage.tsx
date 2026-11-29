@@ -5,7 +5,8 @@ import { ApiError } from "../api/client";
 import { sendEvent, type EventFilters } from "../api/events";
 import EmptyState from "../components/EmptyState";
 import ErrorBox from "../components/ErrorBox";
-import FormField, { inputClass } from "../components/FormField";
+import FormField from "../components/FormField";
+import { Icons } from "../components/Icons";
 import Modal from "../components/Modal";
 import { useSendTestEvent } from "../hooks/useConnect";
 import { useEvents } from "../hooks/useEvents";
@@ -30,15 +31,15 @@ export default function EventsPage() {
   const [to, setTo] = useState("");
 
   const fromIso = localToIso(from);
-   const toIso = localToIso(to);
-   const typeValue = typeFilter.trim() || undefined;
- 
-   const filters: EventFilters = {
-     type: typeValue,
-     from: fromIso,
-     to: toIso,
-   };
-   const filtersActive = [typeValue, fromIso, toIso].some(Boolean);
+  const toIso = localToIso(to);
+  const typeValue = typeFilter.trim() || undefined;
+
+  const filters: EventFilters = {
+    type: typeValue,
+    from: fromIso,
+    to: toIso,
+  };
+  const filtersActive = [typeValue, fromIso, toIso].some(Boolean);
 
   const { data, isLoading, error, hasNextPage, fetchNextPage, isFetchingNextPage } = useEvents(
     projectId,
@@ -59,13 +60,15 @@ export default function EventsPage() {
   async function onSend(e: FormEvent<HTMLFormElement>): Promise<void> {
     e.preventDefault();
     setSendError(null);
+
     let payload: unknown;
     try {
-      payload = JSON.parse(payloadText);
+      payload = JSON.parse(payloadText) as unknown;
     } catch {
       setSendError("Payload must be valid JSON");
       return;
     }
+
     setBusy(true);
     try {
       const res = await sendEvent(projectId, apiKey.trim(), {
@@ -89,68 +92,77 @@ export default function EventsPage() {
     setSent(null);
   }
 
-  const testButton = (
-    <button
-      type="button"
-      disabled={test.isPending}
-      onClick={() => {
-        test.mutate();
-      }}
-      className="rounded-md border border-border px-3 py-2 text-sm hover:bg-border/40 disabled:opacity-50"
-    >
-      {test.isPending ? "Sending…" : "Send test event"}
-    </button>
-  );
-
   return (
-    <div className="space-y-6">
-      <header className="flex flex-wrap items-end justify-between gap-4">
+    <div className="space-y-5">
+      <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Events</h1>
-          <p className="mt-1 text-sm text-muted">Everything ingested into this project.</p>
+          <h1 className="ui-page-title">Events</h1>
+          <p className="ui-page-desc">Ingested payloads waiting for fan-out and delivery.</p>
         </div>
-        <div className="flex gap-2">
-          {testButton}
+        <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            onClick={() => { setSendOpen(true); }}
-            className="rounded-md bg-accent px-3 py-2 text-sm font-medium text-white hover:bg-accent/90"
+            onClick={() => {
+              test.mutate();
+            }}
+            disabled={test.isPending}
+            className="ui-btn-secondary"
           >
+            {test.isPending ? "Sending…" : "Send test.ping"}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSendError(null);
+              setSent(null);
+              setSendOpen(true);
+            }}
+            className="ui-btn-primary"
+          >
+            <Icons.plus size={14} />
             Send event
           </button>
         </div>
       </header>
 
-      <div className="grid grid-cols-1 gap-3 rounded-xl border border-border bg-panel p-4 md:grid-cols-[1fr_200px_200px_auto]">
-        <label className="block">
-          <span className="text-xs text-muted">Event type starts with</span>
+      <ErrorBox message={errorText(error) ?? errorText(test.error)} />
+
+      <div className="ui-card grid grid-cols-1 gap-3 p-3 sm:grid-cols-4">
+        <label className="block space-y-1 sm:col-span-2">
+          <span className="text-[11px] font-medium text-muted">Type</span>
           <input
             value={typeFilter}
-            onChange={(e) => { setTypeFilter(e.target.value); }}
-            placeholder="order."
-            className={`${inputClass} font-mono text-xs`}
+            onChange={(e) => {
+              setTypeFilter(e.target.value);
+            }}
+            placeholder="order.created"
+            className="ui-input ui-mono text-xs"
           />
         </label>
-        <label className="block">
-          <span className="text-xs text-muted">From</span>
+        <label className="block space-y-1">
+          <span className="text-[11px] font-medium text-muted">From</span>
           <input
             type="datetime-local"
             value={from}
-            onChange={(e) => { setFrom(e.target.value); }}
-            className={inputClass}
+            onChange={(e) => {
+              setFrom(e.target.value);
+            }}
+            className="ui-input"
           />
         </label>
-        <label className="block">
-          <span className="text-xs text-muted">To</span>
+        <label className="block space-y-1">
+          <span className="text-[11px] font-medium text-muted">To</span>
           <input
             type="datetime-local"
             value={to}
-            onChange={(e) => { setTo(e.target.value); }}
-            className={inputClass}
+            onChange={(e) => {
+              setTo(e.target.value);
+            }}
+            className="ui-input"
           />
         </label>
-        <div className="flex items-end">
-          {filtersActive && (
+        {filtersActive ? (
+          <div className="sm:col-span-4">
             <button
               type="button"
               onClick={() => {
@@ -158,29 +170,18 @@ export default function EventsPage() {
                 setFrom("");
                 setTo("");
               }}
-              className="w-full rounded-md border border-border px-3 py-2 text-sm text-muted hover:bg-border/40 hover:text-white"
+              className="ui-btn-secondary"
             >
-              Clear
+              Clear filters
             </button>
-          )}
-        </div>
+          </div>
+        ) : null}
       </div>
-
-      <ErrorBox message={errorText(error) ?? errorText(test.error)} />
-
-      {test.data && (
-        <div className="flex items-center justify-between rounded-lg border border-ok/30 bg-ok/10 px-4 py-3 text-sm text-ok">
-          <span>Test event accepted and appears below.</span>
-          <Link to={`/projects/${projectId}/events/${test.data.id}`} className="font-medium underline">
-            Open event
-          </Link>
-        </div>
-      )}
 
       {isLoading ? (
         <div className="space-y-2">
           {[0, 1, 2].map((i) => (
-            <div key={i} className="h-14 animate-pulse rounded-xl bg-panel" />
+            <div key={i} className="ui-skeleton h-12" />
           ))}
         </div>
       ) : events.length === 0 ? (
@@ -188,102 +189,128 @@ export default function EventsPage() {
           title={filtersActive ? "No events match these filters" : "No events yet"}
           body={
             filtersActive
-              ? "Widen the date range or clear the type filter."
-              : "Events are what your app sends to the platform. Send a test event to try it, or connect your backend with an API key."
+              ? "Try a broader type or date range."
+              : "Send a test event or ingest from your backend to populate this list."
           }
+          icon={<Icons.event size={20} />}
           action={
             filtersActive ? undefined : (
-              <div className="flex gap-2">
-                {testButton}
-                <Link
-                  to={`/projects/${projectId}/connect`}
-                  className="rounded-md border border-border px-3 py-2 text-sm hover:bg-border/40"
-                >
-                  Connect your app
-                </Link>
-              </div>
+              <Link to={`/projects/${projectId}/connect`} className="ui-btn-primary">
+                Connect & send test
+              </Link>
             )
           }
         />
       ) : (
         <>
-          <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-panel">
-            {events.map((ev) => (
-              <li key={ev.id}>
-                <Link
-                  to={`/projects/${projectId}/events/${ev.id}`}
-                  className="flex items-center justify-between gap-4 px-5 py-3 hover:bg-border/30"
-                >
-                  <div className="min-w-0">
-                    <div className="font-mono text-sm">{ev.type}</div>
-                    <div className="mt-0.5 font-mono text-xs text-muted">{ev.id}</div>
-                  </div>
-                  <div className="shrink-0 text-xs text-muted">
-                    {new Date(ev.createdAt).toLocaleString()}
-                  </div>
-                </Link>
-              </li>
-            ))}
-          </ul>
-          {hasNextPage && (
+          <div className="ui-table-wrap">
+            <table className="ui-table">
+              <thead>
+                <tr>
+                  <th>Type</th>
+                  <th>Event ID</th>
+                  <th>Created</th>
+                  <th className="text-right">Open</th>
+                </tr>
+              </thead>
+              <tbody>
+                {events.map((ev) => (
+                  <tr key={ev.id}>
+                    <td className="ui-mono text-xs text-fg">{ev.type}</td>
+                    <td className="ui-mono text-xs text-muted">{ev.id}</td>
+                    <td className="whitespace-nowrap text-muted">
+                      {new Date(ev.createdAt).toLocaleString()}
+                    </td>
+                    <td className="text-right">
+                      <Link
+                        to={`/projects/${projectId}/events/${ev.id}`}
+                        className="ui-btn-ghost px-2 py-1 text-xs"
+                      >
+                        Details
+                      </Link>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {hasNextPage ? (
             <div className="flex justify-center">
               <button
                 type="button"
-                onClick={() => { void fetchNextPage(); }}
+                onClick={() => {
+                  void fetchNextPage();
+                }}
                 disabled={isFetchingNextPage}
-                className="rounded-md border border-border px-4 py-2 text-sm hover:bg-border/40 disabled:opacity-50"
+                className="ui-btn-secondary"
               >
                 {isFetchingNextPage ? "Loading…" : "Load more"}
               </button>
             </div>
-          )}
+          ) : null}
         </>
       )}
 
-      <Modal open={sendOpen} title="Send event" onClose={closeSend}>
+      <Modal open={sendOpen} title="Send event" onClose={closeSend} wide>
         {sent ? (
-          <div className="space-y-4">
-            <p className="text-sm">
-              Event accepted <span className="font-mono text-xs">{sent.id}</span>
-              {sent.replayed && " (replayed: same idempotency key)"}.
+          <div className="space-y-3">
+            <p className="text-sm text-ok">
+              Event accepted{sent.replayed ? " (idempotent replay)" : ""}.
             </p>
-            <button
-              type="button"
-              onClick={closeSend}
-              className="w-full rounded-md border border-border px-3 py-2 text-sm hover:bg-border/40"
-            >
-              Done
-            </button>
+            <p className="ui-mono text-xs text-muted">{sent.id}</p>
+            <div className="flex flex-wrap gap-2">
+              <Link
+                to={`/projects/${projectId}/events/${sent.id}`}
+                className="ui-btn-primary inline-flex"
+                onClick={closeSend}
+              >
+                View event
+              </Link>
+              <button type="button" onClick={closeSend} className="ui-btn-secondary">
+                Done
+              </button>
+            </div>
           </div>
         ) : (
-          <form onSubmit={(e) => void onSend(e)} className="space-y-4">
+          <form
+            onSubmit={(e) => {
+              void onSend(e);
+            }}
+            className="space-y-4"
+          >
             <ErrorBox message={sendError} />
-            <FormField label="API key (events:write)">
+            <FormField label="API key" hint="A project key with events:write. Not stored.">
               <input
                 type="password"
                 required
                 autoComplete="off"
                 value={apiKey}
-                onChange={(e) => { setApiKey(e.target.value); }}
+                onChange={(e) => {
+                  setApiKey(e.target.value);
+                }}
                 placeholder="whk_live_…"
-                className={inputClass}
+                className="ui-input ui-mono text-xs"
               />
             </FormField>
-            <FormField label="Event type">
+            <FormField label="Type">
               <input
                 required
                 value={type}
-                onChange={(e) => { setType(e.target.value); }}
-                className={inputClass}
+                onChange={(e) => {
+                  setType(e.target.value);
+                }}
+                className="ui-input ui-mono text-xs"
               />
             </FormField>
             <FormField label="Payload (JSON)">
               <textarea
                 required
-                rows={6}
+                rows={8}
                 value={payloadText}
-                onChange={(e) => { setPayloadText(e.target.value); }}
-                className={`${inputClass} font-mono text-xs`}
+                onChange={(e) => {
+                  setPayloadText(e.target.value);
+                }}
+                className="ui-input ui-mono text-xs leading-relaxed"
               />
             </FormField>
             <p className="text-xs text-muted">
@@ -292,9 +319,9 @@ export default function EventsPage() {
             <button
               type="submit"
               disabled={busy || apiKey.trim() === "" || type.trim() === ""}
-              className="w-full rounded-md bg-accent px-3 py-2 text-sm font-medium text-white hover:bg-accent/90 disabled:opacity-50"
+              className="ui-btn-primary w-full"
             >
-              {busy ? "Sending…" : "Send event"}
+              {busy ? "Sending…" : "Send"}
             </button>
           </form>
         )}

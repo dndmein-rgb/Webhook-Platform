@@ -1,51 +1,31 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
-interface Props {
-  label: string;
-  confirmLabel?: string;
-  onConfirm: () => void;
-  disabled?: boolean;
-  /** Disarm automatically after this many ms. */
-  timeoutMs?: number;
-  className?: string;
-}
-
-/**
- * Two-step destructive action. First click arms; second click within the timeout confirms.
- * Disarms on timeout, Escape, or when focus leaves the button.
- */
 export default function ConfirmButton({
   label,
-  confirmLabel = "Confirm",
+  confirmLabel,
   onConfirm,
-  disabled = false,
-  timeoutMs = 4000,
-  className,
-}: Props) {
+  disabled,
+  danger = true,
+}: {
+  label: string;
+  confirmLabel: string;
+  onConfirm: () => void;
+  disabled?: boolean;
+  danger?: boolean;
+}) {
   const [armed, setArmed] = useState(false);
-
-  useEffect(() => {
-    if (!armed) return;
-    const timer = setTimeout(() => {
-      setArmed(false);
-    }, timeoutMs);
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [armed, timeoutMs]);
-
-  const base =
-    "inline-flex items-center rounded-md px-3 py-1.5 text-sm font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-danger/60 disabled:cursor-not-allowed disabled:opacity-50";
 
   if (!armed) {
     return (
       <button
         type="button"
         disabled={disabled}
-        onClick={() => {
-          setArmed(true);
-        }}
-        className={`${base} text-danger hover:bg-danger/10 ${className ?? ""}`}
+        onClick={() => {setArmed(true)}}
+        className={
+          danger
+            ? "ui-btn-ghost px-2 py-1 text-xs text-danger hover:bg-danger-muted"
+            : "ui-btn-ghost px-2 py-1 text-xs"
+        }
       >
         {label}
       </button>
@@ -53,23 +33,25 @@ export default function ConfirmButton({
   }
 
   return (
-    <button
-      type="button"
-      autoFocus
-      disabled={disabled}
-      onClick={() => {
-        setArmed(false);
-        onConfirm();
-      }}
-      onBlur={() => {
-        setArmed(false);
-      }}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") setArmed(false);
-      }}
-      className={`${base} bg-danger text-white hover:bg-danger/90 ${className ?? ""}`}
-    >
-      {confirmLabel}
-    </button>
+    <span className="inline-flex items-center gap-1">
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => {
+          setArmed(false);
+          onConfirm();
+        }}
+        className={danger ? "ui-btn-danger px-2 py-1 text-xs" : "ui-btn-primary px-2 py-1 text-xs"}
+      >
+        {confirmLabel}
+      </button>
+      <button
+        type="button"
+        onClick={() => {setArmed(false)}}
+        className="ui-btn-ghost px-2 py-1 text-xs"
+      >
+        Cancel
+      </button>
+    </span>
   );
 }

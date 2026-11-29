@@ -1,20 +1,25 @@
 import type { ReactNode } from "react";
+import { Icons } from "./Icons";
 
 export default function EmptyState({
   title,
   body,
   action,
+  icon,
 }: {
   title: string;
   body?: string;
   action?: ReactNode;
+  icon?: ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border px-6 py-14 text-center">
-      <div className="mb-3 h-10 w-10 rounded-full bg-accent/10 ring-1 ring-accent/30" aria-hidden />
-      <h3 className="text-base font-medium">{title}</h3>
-      {body && <p className="mt-1 max-w-sm text-sm text-muted">{body}</p>}
-      {action && <div className="mt-4">{action}</div>}
+    <div className="ui-card flex flex-col items-center justify-center px-6 py-14 text-center">
+      <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-full bg-surface text-muted">
+        {icon ?? <Icons.inbox size={20} />}
+      </div>
+      <h3 className="text-[15px] font-medium text-fg">{title}</h3>
+      {body ? <p className="mt-1.5 max-w-sm text-sm leading-relaxed text-muted">{body}</p> : null}
+      {action ? <div className="mt-5">{action}</div> : null}
     </div>
   );
 }

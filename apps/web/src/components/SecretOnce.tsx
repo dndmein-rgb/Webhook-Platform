@@ -1,30 +1,26 @@
 import { useState } from "react";
+import { Icons } from "./Icons";
 
-/** Shows a secret that the server will never return again. */
 export default function SecretOnce({ label, value }: { label: string; value: string }) {
   const [copied, setCopied] = useState(false);
 
-  async function copy() {
+  async function copy(): Promise<void> {
     await navigator.clipboard.writeText(value);
     setCopied(true);
+    window.setTimeout(() => {setCopied(false)}, 1500);
   }
 
   return (
     <div className="space-y-2">
-      <div className="rounded-md border border-amber-400/40 bg-amber-400/10 px-3 py-2 text-sm text-amber-200">
-        Copy this {label} now. It will not be shown again.
-      </div>
-      <div className="flex items-center gap-2">
-        <code className="min-w-0 flex-1 truncate rounded-md border border-border bg-bg px-3 py-2 font-mono text-xs">
+      <p className="text-sm text-muted">
+        Copy this {label.toLowerCase()} now. It will not be shown again.
+      </p>
+      <div className="flex items-stretch gap-2">
+        <code className="ui-mono min-w-0 flex-1 overflow-x-auto rounded-md border border-border bg-bg px-3 py-2 text-[12px] text-fg">
           {value}
         </code>
-        <button
-          type="button"
-          onClick={() => {
-            void copy();
-          }}
-          className="rounded-md border border-border px-3 py-2 text-sm hover:bg-border/50"
-        >
+        <button type="button" onClick={() => void copy()} className="ui-btn-secondary shrink-0 px-3">
+          <Icons.copy size={14} />
           {copied ? "Copied" : "Copy"}
         </button>
       </div>
