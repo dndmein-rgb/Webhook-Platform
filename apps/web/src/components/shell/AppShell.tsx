@@ -150,17 +150,14 @@ export default function AppShell() {
           ) : (
             <>
               <p className="mb-2 truncate px-2 text-xs text-muted">{user?.email}</p>
-              <div className="flex gap-2">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="flex-1 justify-start"
-                  onClick={signOut}
-                >
-                  <Icon name="logout" className="h-4 w-4" />
-                  Sign out
-                </Button>
-              </div>
+              <button
+                type="button"
+                onClick={signOut}
+                className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] font-medium text-fg-secondary transition hover:bg-danger/10 hover:text-danger"
+              >
+                <Icon name="logout" className="h-[18px] w-[18px] shrink-0" />
+                <span>Sign out</span>
+              </button>
             </>
           )}
         </div>
