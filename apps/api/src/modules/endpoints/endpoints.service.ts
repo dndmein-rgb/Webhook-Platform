@@ -209,6 +209,7 @@ export class EndpointsService {
       "resume",
       actorId,
       meta,
+      { consecutiveFailures: 0, probeFailures: 0 },
     );
   }
 
@@ -220,6 +221,7 @@ export class EndpointsService {
     action: "pause" | "resume",
     actorId: string,
     meta: RequestMeta,
+    reset: { consecutiveFailures?: number; probeFailures?: number } = {},
   ): Promise<Endpoint> {
     const current = await this.get(projectId, id);
     if (current.status === to) return current;
@@ -233,7 +235,7 @@ export class EndpointsService {
       throw new ConflictError(`Cannot ${action} an endpoint that is ${current.status}`);
     }
 
-    const updated = await this.d.repo.setStatusIf(projectId, id, allowedFrom, to);
+    const updated = await this.d.repo.setStatusIf(projectId, id, allowedFrom, to, reset);
     if (!updated) throw new ConflictError("Endpoint status changed concurrently; retry");
 
     await this.d.audit.record({

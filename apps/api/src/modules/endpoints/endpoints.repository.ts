@@ -51,15 +51,17 @@ export class EndpointsRepository {
   }
 
   /** Compare-and-set: only transitions from an allowed state succeed. */
+  /** Compare-and-set: only transitions from an allowed state succeed. */
   async setStatusIf(
     projectId: string,
     id: string,
     from: readonly EndpointStatus[],
     to: EndpointStatus,
+    reset: { consecutiveFailures?: number; probeFailures?: number } = {},
   ): Promise<Endpoint | null> {
     const rows = await this.db.endpoint.updateManyAndReturn({
       where: { id, projectId, status: { in: [...from] } },
-      data: { status: to },
+      data: { status: to, ...reset },
     });
     return rows[0] ?? null;
   }
