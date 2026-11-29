@@ -1,107 +1,107 @@
 import { useParams } from "react-router-dom";
 import { ApiError } from "../api/client";
-import EmptyState from "../components/EmptyState";
-import ErrorBox from "../components/ErrorBox";
-import { Icons } from "../components/Icons";
+import type { AuditEntry } from "../api/types";
+import { Badge, type BadgeProps } from "../components/ui/Badge";
+import { Button } from "../components/ui/Button";
+import { EmptyState } from "../components/ui/EmptyState";
+import { ErrorBanner } from "../components/ui/ErrorBanner";
+import { PageHeader } from "../components/ui/PageHeader";
+import { Skeleton } from "../components/ui/Skeleton";
 import { useAudit } from "../hooks/useAudit";
 import { eventLabel, timeAgo } from "../lib/format";
 
-const ACTOR_LABEL: Record<string, string> = {
+type ActorType = AuditEntry["actorType"];
+
+const ACTOR_LABEL: Record<ActorType, string> = {
   user: "You",
   api_key: "API key",
   system: "Platform",
 };
 
+function toneFor(action: string): NonNullable<BadgeProps["tone"]> {
+  if (action.startsWith("endpoint.breaker.") && !action.endsWith("recovered")) return "warn";
+  if (action.includes("delete") || action.includes("revoke")) return "danger";
+  if (action.endsWith("recovered") || action.includes("create")) return "ok";
+  return "accent";
+}
+
+function messageOf(err: unknown): string | null {
+  if (!err) return null;
+  return err instanceof ApiError ? err.message : "Failed to load activity. Try again.";
+}
+
 export default function ActivityPage() {
-  const { projectId = "" } = useParams();
+  const { projectId = "" } = useParams<{ projectId: string }>();
   const audit = useAudit(projectId);
-  const rows = audit.data?.pages.flatMap((p) => p.data) ?? [];
+  const rows: AuditEntry[] = audit.data?.pages.flatMap((p) => p.data) ?? [];
 
   return (
-    <div className="space-y-5">
-      <header>
-        <h1 className="ui-page-title">Activity</h1>
-        <p className="ui-page-desc">
-          What changed in this project and why deliveries may have stopped. Newest first.
-        </p>
-      </header>
-
-      <ErrorBox
-        message={
-          audit.error instanceof ApiError
-            ? audit.error.message
-            : audit.error
-              ? "Failed to load activity"
-              : null
-        }
+    <>
+      <PageHeader
+        title="Activity"
+        description="Changes to keys, endpoints, and deliveries, plus automatic pauses from failing receivers. Newest first."
       />
 
+      <ErrorBanner message={messageOf(audit.error)} />
+
       {audit.isLoading ? (
-        <div className="space-y-2">
-          {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="ui-skeleton h-14" />
-          ))}
+        <div className="space-y-3">
+          <Skeleton className="h-16" />
+          <Skeleton className="h-16" />
+          <Skeleton className="h-16" />
         </div>
       ) : rows.length === 0 ? (
         <EmptyState
+          icon="🕒"
           title="No activity yet"
-          body="Changes to keys, endpoints, and deliveries appear here. Automatic pauses from failing receivers appear here too."
-          icon={<Icons.activity size={20} />}
+          body="Changes to keys, endpoints, and deliveries appear here as they happen."
         />
       ) : (
         <>
-          <ol className="relative space-y-2 border-l border-border pl-6">
-            {rows.map((r) => {
-              const isBreaker = r.action.startsWith("endpoint.breaker.");
-              const isWarning = isBreaker && !r.action.endsWith("recovered");
-              const isDelete = r.action.includes("delete") || r.action.includes("revoke");
-              return (
-                <li key={r.id} className="ui-card relative px-4 py-3">
-                  <span
-                    aria-hidden
-                    className={[
-                      "absolute -left-[31px] top-4 h-2.5 w-2.5 rounded-full ring-4 ring-bg",
-                      isWarning ? "bg-warn" : isDelete ? "bg-danger" : "bg-accent",
-                    ].join(" ")}
-                  />
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="text-sm font-medium text-fg">{eventLabel(r.action)}</div>
-                    <div
-                      className="text-xs text-muted"
-                      title={new Date(r.createdAt).toLocaleString()}
-                    >
-                      {timeAgo(r.createdAt)}
-                    </div>
+          <ol className="glass relative divide-y divide-border overflow-hidden">
+            {rows.map((r) => (
+              <li key={r.id} className="flex items-start justify-between gap-4 px-5 py-4">
+                <div className="min-w-0 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge tone={toneFor(r.action)}>{eventLabel(r.action)}</Badge>
                   </div>
-                  <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
-                    <span>{ACTOR_LABEL[r.actorType] ?? r.actorType}</span>
+                  <p className="text-xs text-muted">
+                    {ACTOR_LABEL[r.actorType]}
                     {r.resource ? (
-                      <span className="ui-mono">
-                        {r.resource}
-                        {r.resourceId ? ` · ${r.resourceId.slice(0, 10)}…` : ""}
-                      </span>
+                      <>
+                        {" · "}
+                        <span className="mono">
+                          {r.resource}
+                          {r.resourceId ? ` ${r.resourceId.slice(0, 10)}…` : ""}
+                        </span>
+                      </>
                     ) : null}
-                  </div>
-                </li>
-              );
-            })}
+                  </p>
+                </div>
+                <time
+                  dateTime={r.createdAt}
+                  title={new Date(r.createdAt).toLocaleString()}
+                  className="shrink-0 text-xs text-muted"
+                >
+                  {timeAgo(r.createdAt)}
+                </time>
+              </li>
+            ))}
           </ol>
+
           {audit.hasNextPage ? (
-            <div className="flex justify-center">
-              <button
-                type="button"
-                onClick={() => {
-                  void audit.fetchNextPage();
-                }}
-                disabled={audit.isFetchingNextPage}
-                className="ui-btn-secondary"
+            <div className="mt-5 flex justify-center">
+              <Button
+                variant="secondary"
+                loading={audit.isFetchingNextPage}
+                onClick={() => { void audit.fetchNextPage(); }}
               >
-                {audit.isFetchingNextPage ? "Loading…" : "Load more"}
-              </button>
+                Load more
+              </Button>
             </div>
           ) : null}
         </>
       )}
-    </div>
+    </>
   );
 }

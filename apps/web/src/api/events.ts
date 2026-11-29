@@ -29,7 +29,9 @@ export function getEvent(projectId: string, eventId: string): Promise<EventRecor
 export function sendTestEvent(projectId: string): Promise<EventRecord> {
   return api<EventRecord>(`/v1/projects/${projectId}/events/test`, { method: "POST" });
 }
-
+export function deleteEvent(projectId: string, eventId: string): Promise<void> {
+  return api<undefined>(`/v1/projects/${projectId}/events/${eventId}`, { method: "DELETE" });
+}
 /** Ingest authenticates with an API key, not the user session. */
 export async function sendEvent(
   projectId: string,

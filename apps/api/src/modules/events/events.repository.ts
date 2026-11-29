@@ -83,4 +83,9 @@ export class EventsRepository {
   findOwned(projectId: string, id: string): Promise<Event | null> {
     return this.db.event.findFirst({ where: { id, projectId } });
   }
+
+  async deleteOwned(projectId: string, id: string): Promise<boolean> {
+    const { count } = await this.db.event.deleteMany({ where: { id, projectId } });
+    return count === 1;
+  }
 }

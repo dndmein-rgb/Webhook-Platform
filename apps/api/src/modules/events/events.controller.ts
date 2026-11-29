@@ -57,6 +57,12 @@ export function createEventsController(service: EventsService) {
       const event = await service.get(requireProject(req).id, eventId);
       res.json(dto(event));
     },
+
+    remove: async (req: Request, res: Response) => {
+      const { eventId } = parse(eventParamsSchema, req.params);
+      await service.delete(requireProject(req).id, eventId, requireUserId(req));
+      res.status(204).end();
+    },
   };
 }
 

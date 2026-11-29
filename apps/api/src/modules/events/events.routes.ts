@@ -22,6 +22,7 @@ export function createEventsRouter(
   router.post("/test", ...guards.user, controller.sendTest);
   router.get("/", ...guards.user, controller.list);
   router.get("/:eventId", ...guards.user, controller.get);
+  router.delete("/:eventId", ...guards.user, controller.remove);
 
   return router;
 }

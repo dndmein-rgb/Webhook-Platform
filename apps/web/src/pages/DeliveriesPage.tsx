@@ -1,292 +1,190 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ApiError } from "../api/client";
-import type { DeliveryFilters } from "../api/deliveries";
 import type { Delivery, DeliveryStatus } from "../api/types";
-import ConfirmButton from "../components/ConfirmButton";
-import ConfirmDialog from "../components/ConfirmDialog";
-import Drawer from "../components/Drawer";
-import EmptyState from "../components/EmptyState";
-import ErrorBox from "../components/ErrorBox";
-import { Icons } from "../components/Icons";
-import StatusBadge from "../components/StatusBadge";
+import { Badge, type BadgeProps } from "../components/ui/Badge";
+import { Button } from "../components/ui/Button";
+import { Drawer } from "../components/ui/Drawer";
+import { EmptyState } from "../components/ui/EmptyState";
+import { ErrorBanner } from "../components/ui/ErrorBanner";
+import { Modal } from "../components/ui/Modal";
+import { PageHeader } from "../components/ui/PageHeader";
+import { Skeleton } from "../components/ui/Skeleton";
 import { useAttempts, useDeliveries, useReplay } from "../hooks/useDeliveries";
 import { useEndpoints } from "../hooks/useEndpoints";
-import { localToIso } from "../lib/format";
-import DeliveryAttemptsView from "./DeliveryAttemptsView";
+import { fmtMs, localToIso } from "../lib/format";
 
-const STATUSES: ("" | DeliveryStatus)[] = ["", "pending", "in_flight", "succeeded", "dead"];
+type Filter = "all" | DeliveryStatus;
 
-function errorText(err: unknown): string | null {
+const FILTERS: { value: Filter; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "pending", label: "Pending" },
+  { value: "in_flight", label: "In flight" },
+  { value: "succeeded", label: "Succeeded" },
+  { value: "dead", label: "Failed" },
+];
+
+const STATUS_TONE: Record<
+  DeliveryStatus,
+  NonNullable<BadgeProps["tone"]>
+> = {
+  pending: "accent",
+  in_flight: "accent",
+  succeeded: "ok",
+  dead: "danger",
+};
+
+function messageOf(err: unknown): string | null {
   if (!err) return null;
-  if (err instanceof ApiError) {
-    return err.isNetwork ? err.message : `${err.message} (${String(err.status)})`;
-  }
-  return err instanceof Error ? err.message : "Something went wrong";
+  return err instanceof ApiError ? err.message : "Something went wrong. Try again.";
+}
+
+function AttemptsDrawer({ projectId, delivery }: { projectId: string; delivery: Delivery }) {
+  const attempts = useAttempts(projectId, delivery.id);
+  return (
+    <div className="space-y-6">
+      <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm">
+        <dt className="text-muted">Status</dt>
+        <dd><Badge tone={STATUS_TONE[delivery.status]}>{delivery.status.replace("_", " ")}</Badge></dd>
+        <dt className="text-muted">Attempts</dt>
+        <dd className="tabular-nums">{delivery.attemptCount}</dd>
+        {delivery.deadReason ? (
+          <>
+            <dt className="text-muted">Reason</dt>
+            <dd className="text-danger">{delivery.deadReason}</dd>
+          </>
+        ) : null}
+      </dl>
+
+      <div>
+        <h3 className="mb-3 text-xs font-medium uppercase tracking-wider text-muted">Attempt history</h3>
+        {attempts.isLoading ? (
+          <Skeleton className="h-24" />
+        ) : (attempts.data?.data.length ?? 0) === 0 ? (
+          <p className="text-sm text-muted">No attempts recorded yet.</p>
+        ) : (
+          <ol className="space-y-3">
+            {(attempts.data?.data ?? []).map((a) => (
+              <li key={a.id} className="rounded-xl border border-border bg-black/30 p-4">
+                <div className="flex items-center justify-between text-sm">
+                  <span className="font-medium">Attempt {a.attemptNo}</span>
+                  <span className="text-xs text-muted">{new Date(a.createdAt).toLocaleString()}</span>
+                </div>
+                <div className="mt-2 flex gap-5 text-xs text-muted">
+                  <span>HTTP <span className="text-fg">{a.statusCode ?? "—"}</span></span>
+                  <span>Latency <span className="text-fg">{fmtMs(a.latencyMs)}</span></span>
+                  <span>Error <span className="text-fg">{a.errorType ?? "none"}</span></span>
+                </div>
+                {a.responseBody ? (
+                  <pre className="mono mt-3 max-h-36 overflow-auto rounded-lg bg-black/40 p-3 text-[11px] text-fg-secondary">{a.responseBody}</pre>
+                ) : null}
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
+    </div>
+  );
 }
 
 export default function DeliveriesPage() {
-  const { projectId = "" } = useParams();
-
-  const [status, setStatus] = useState<"" | DeliveryStatus>("");
-  const [eventId, setEventId] = useState("");
-  const [endpointId, setEndpointId] = useState("");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
+  const { projectId = "" } = useParams<{ projectId: string }>();
+  const [filter, setFilter] = useState<Filter>("all");
+  const [endpointId, setEndpointId] = useState<string>("");
+  const [from, setFrom] = useState<string>("");
   const [selected, setSelected] = useState<Delivery | null>(null);
-  const [bulkPreview, setBulkPreview] = useState<{
-    endpointId: string;
-    matched: number;
-    willReplay: number;
-    limit: number;
-  } | null>(null);
+  const [confirmReplay, setConfirmReplay] = useState<Delivery | null>(null);
 
-  const filters = useMemo<Omit<DeliveryFilters, "cursor">>(() => {
-    const fromIso = localToIso(from);
-    const toIso = localToIso(to);
-    const trimmedEventId = eventId.trim();
+  const fromIso = localToIso(from);
 
-    return {
-      ...(status !== "" ? { status } : {}),
-      ...(trimmedEventId ? { eventId: trimmedEventId } : {}),
-      ...(endpointId ? { endpointId } : {}),
-      ...(fromIso ? { from: fromIso } : {}),
-      ...(toIso ? { to: toIso } : {}),
-    };
-  }, [status, eventId, endpointId, from, to]);
-  const filtersActive = Object.keys(filters).length > 0;
+  const filters = {
+    ...(filter !== "all" ? { status: filter } : {}),
+    ...(endpointId ? { endpointId } : {}),
+    ...(fromIso ? { from: fromIso } : {}),
+  };
 
   const endpoints = useEndpoints(projectId);
-  const { data, isLoading, error, hasNextPage, fetchNextPage, isFetchingNextPage, refetch } =
-    useDeliveries(projectId, filters);
-  const { replayOne, replayEvent, replayDeadPreview, replayDeadRun } = useReplay(projectId);
-  const attempts = useAttempts(projectId, selected?.id ?? null);
+  const { data, isLoading, error, hasNextPage, fetchNextPage, isFetchingNextPage } = useDeliveries(projectId, filters);
+  const { replayOne } = useReplay(projectId);
 
-  const rows = data?.pages.flatMap((p) => p.data) ?? [];
-  const actionError = errorText(
-    replayOne.error ?? replayEvent.error ?? replayDeadRun.error ?? replayDeadPreview.error,
-  );
-
-  async function openBulkPreview(): Promise<void> {
-    if (!endpointId) return;
-    const p = await replayDeadPreview.mutateAsync(endpointId);
-    setBulkPreview({
-      endpointId,
-      matched: p.matched,
-      willReplay: p.willReplay,
-      limit: p.limit,
-    });
-  }
+  const rows: Delivery[] = data?.pages.flatMap((p) => p.data) ?? [];
 
   return (
-    <div className="space-y-5">
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="ui-page-title">Deliveries</h1>
-          <p className="ui-page-desc">Every attempt to send an event to an endpoint.</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {endpointId ? (
-            <button
-              type="button"
-              onClick={() => {
-                void openBulkPreview().catch(() => undefined);
-              }}
-              disabled={replayDeadPreview.isPending}
-              className="ui-btn-secondary"
-            >
-              {replayDeadPreview.isPending ? "Checking…" : "Replay dead for endpoint"}
-            </button>
-          ) : null}
-          <button
-            type="button"
-            onClick={() => {
-              void refetch();
-            }}
-            className="ui-btn-secondary"
-          >
-            <Icons.refresh size={14} />
-            Refresh
-          </button>
-        </div>
-      </header>
+    <>
+      <PageHeader  title="Deliveries" description="Every attempt to send an event to an endpoint. Refreshes every 10 seconds." />
 
-      <div className="ui-card grid grid-cols-1 gap-3 p-3 md:grid-cols-6">
-        <label className="block space-y-1">
-          <span className="text-[11px] font-medium text-muted">Status</span>
-          <select
-            value={status}
-            onChange={(e) => {
-              setStatus(e.target.value as "" | DeliveryStatus);
-            }}
-            className="ui-input"
-          >
-            {STATUSES.map((s) => (
-              <option key={s || "all"} value={s}>
-                {s === "" ? "All statuses" : s.replace("_", " ")}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="block space-y-1">
-          <span className="text-[11px] font-medium text-muted">Endpoint</span>
-          <select
-            value={endpointId}
-            onChange={(e) => {
-              setEndpointId(e.target.value);
-            }}
-            className="ui-input"
-          >
-            <option value="">All endpoints</option>
-            {(endpoints.data?.data ?? []).map((ep) => (
-              <option key={ep.id} value={ep.id}>
-                {ep.url.length > 36 ? `${ep.url.slice(0, 36)}…` : ep.url}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="block space-y-1">
-          <span className="text-[11px] font-medium text-muted">Event ID</span>
-          <input
-            value={eventId}
-            onChange={(e) => {
-              setEventId(e.target.value);
-            }}
-            placeholder="cmw…"
-            className="ui-input ui-mono text-xs"
-          />
-        </label>
-        <label className="block space-y-1">
-          <span className="text-[11px] font-medium text-muted">From</span>
-          <input
-            type="datetime-local"
-            value={from}
-            onChange={(e) => {
-              setFrom(e.target.value);
-            }}
-            className="ui-input"
-          />
-        </label>
-        <label className="block space-y-1">
-          <span className="text-[11px] font-medium text-muted">To</span>
-          <input
-            type="datetime-local"
-            value={to}
-            onChange={(e) => {
-              setTo(e.target.value);
-            }}
-            className="ui-input"
-          />
-        </label>
-        <div className="flex items-end">
-          {filtersActive ? (
+      <div className="mb-5 flex flex-wrap items-center gap-3">
+        <div className="glass flex gap-1 p-1">
+          {FILTERS.map((f) => (
             <button
+              key={f.value}
               type="button"
-              onClick={() => {
-                setStatus("");
-                setEventId("");
-                setEndpointId("");
-                setFrom("");
-                setTo("");
-              }}
-              className="ui-btn-secondary w-full"
+              onClick={() => { setFilter(f.value); }}
+              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${filter === f.value ? "bg-white/10 text-fg" : "text-muted hover:text-fg"}`}
             >
-              Clear
+              {f.label}
             </button>
-          ) : null}
+          ))}
         </div>
+        <select
+          value={endpointId}
+          onChange={(e) => { setEndpointId(e.target.value); }}
+          className="h-9 rounded-xl border border-border bg-black/30 px-3 text-xs text-fg outline-none focus:border-accent"
+        >
+          <option value="">All endpoints</option>
+          {(endpoints.data?.data ?? []).map((ep) => (
+            <option key={ep.id} value={ep.id}>{ep.url.length > 40 ? `${ep.url.slice(0, 40)}…` : ep.url}</option>
+          ))}
+        </select>
+        <input
+          type="datetime-local"
+          value={from}
+          onChange={(e) => { setFrom(e.target.value); }}
+          className="h-9 rounded-xl border border-border bg-black/30 px-3 text-xs text-fg outline-none focus:border-accent"
+        />
       </div>
 
-      <ErrorBox message={errorText(error) ?? actionError} />
+      <ErrorBanner message={messageOf(error)} />
 
       {isLoading ? (
         <div className="space-y-2">
           {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="ui-skeleton h-12" />
+            <Skeleton key={i} className="h-14" />
           ))}
         </div>
       ) : rows.length === 0 ? (
-        <EmptyState
-          title={filtersActive ? "No deliveries match these filters" : "No deliveries yet"}
-          body={
-            filtersActive
-              ? "Clear the filters or widen the date range."
-              : "A delivery is created each time an event matches an endpoint. Send a test event to see one."
-          }
-          icon={<Icons.delivery size={20} />}
-          action={
-            filtersActive ? undefined : (
-              <Link to={`/projects/${projectId}/connect`} className="ui-btn-primary">
-                Send a test event
-              </Link>
-            )
-          }
-        />
+        <EmptyState icon="📭" title="No deliveries match" body="Try a different status or clear the filters. Deliveries appear once an event matches an endpoint." />
       ) : (
-        <>
-          <div className="ui-table-wrap">
-            <table className="ui-table">
-              <thead>
+        <div className="glass overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-border text-[11px] uppercase tracking-wider text-muted">
                 <tr>
-                  <th>Status</th>
-                  <th>Attempts</th>
-                  <th>Reason</th>
-                  <th>Event</th>
-                  <th>Created</th>
-                  <th className="text-right">Actions</th>
+                  <th className="px-5 py-3 font-medium">Status</th>
+                  <th className="px-5 py-3 font-medium">Attempts</th>
+                  <th className="px-5 py-3 font-medium">Detail</th>
+                  <th className="px-5 py-3 font-medium">Created</th>
+                  <th className="px-5 py-3 text-right font-medium">Actions</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody className="divide-y divide-border">
                 {rows.map((d) => (
-                  <tr key={d.id}>
-                    <td>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelected(d);
-                        }}
-                        className="rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                      >
-                        <StatusBadge status={d.status} />
+                  <tr key={d.id} className="transition hover:bg-white/[0.03]">
+                    <td className="px-5 py-3.5">
+                      <button type="button" onClick={() => { setSelected(d); }} className="focus:outline-none">
+                        <Badge tone={STATUS_TONE[d.status]}>{d.status.replace("_", " ")}</Badge>
                       </button>
                     </td>
-                    <td className="tabular-nums text-fg-secondary">{d.attemptCount}</td>
-                    <td className="text-muted">
-                      {d.deadReason ?? (d.replayOfId ? "replay" : "—")}
-                    </td>
-                    <td>
-                      <Link
-                        to={`/projects/${projectId}/events/${d.eventId}`}
-                        className="ui-mono text-xs text-accent hover:underline"
-                      >
-                        {d.eventId.slice(0, 12)}…
-                      </Link>
-                    </td>
-                    <td className="whitespace-nowrap text-muted">
-                      {new Date(d.createdAt).toLocaleString()}
-                    </td>
-                    <td className="text-right">
+                    <td className="px-5 py-3.5 tabular-nums text-fg-secondary">{d.attemptCount}</td>
+                    <td className="px-5 py-3.5 text-muted">{d.deadReason ?? (d.replayOfId ? "Replay" : "—")}</td>
+                    <td className="whitespace-nowrap px-5 py-3.5 text-muted">{new Date(d.createdAt).toLocaleString()}</td>
+                    <td className="px-5 py-3.5">
                       <div className="flex justify-end gap-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelected(d);
-                          }}
-                          className="ui-btn-ghost px-2 py-1 text-xs"
-                        >
-                          Inspect
-                        </button>
+                        <Button variant="ghost" size="sm" onClick={() => { setSelected(d); }}>Inspect</Button>
                         {d.status === "dead" ? (
-                          <ConfirmButton
-                            label="Replay"
-                            confirmLabel="Replay now"
-                            disabled={replayOne.isPending}
-                            danger={false}
-                            onConfirm={() => {
-                              replayOne.mutate(d.id);
-                            }}
-                          />
+                          <Button variant="ghost" size="sm" onClick={() => { setConfirmReplay(d); }}>Replay</Button>
                         ) : null}
+                        <Link to={`/projects/${projectId}/events/${d.eventId}`} className="inline-flex h-8 items-center rounded-lg px-3 text-xs text-muted hover:text-fg">Event</Link>
                       </div>
                     </td>
                   </tr>
@@ -294,77 +192,42 @@ export default function DeliveriesPage() {
               </tbody>
             </table>
           </div>
-
-          {hasNextPage ? (
-            <div className="flex justify-center pt-1">
-              <button
-                type="button"
-                onClick={() => {
-                  void fetchNextPage();
-                }}
-                disabled={isFetchingNextPage}
-                className="ui-btn-secondary"
-              >
-                {isFetchingNextPage ? "Loading…" : "Load more"}
-              </button>
-            </div>
-          ) : null}
-        </>
+        </div>
       )}
 
-      <ConfirmDialog
-        open={bulkPreview !== null}
-        title="Replay dead deliveries?"
-        confirmLabel={`Replay ${String(bulkPreview?.willReplay ?? 0)} deliveries`}
-        busy={replayDeadRun.isPending}
-        onClose={() => {
-          setBulkPreview(null);
-        }}
-        onConfirm={() => {
-          if (!bulkPreview) return;
-          replayDeadRun.mutate(bulkPreview.endpointId, {
-            onSettled: () => {
-              setBulkPreview(null);
-            },
-          });
-        }}
-      >
-        {bulkPreview?.matched === 0 && (
-          <p>No dead deliveries for this endpoint. Nothing to replay.</p>
-        )}
-        {bulkPreview && bulkPreview.matched > 0 && (
-          <>
-            <p>
-              <span className="font-semibold text-fg">{String(bulkPreview.matched)}</span> dead
-              deliveries match this endpoint.
-              {bulkPreview.matched > bulkPreview.limit
-                ? ` Only the oldest ${String(bulkPreview.limit)} will be replayed per request; run it again for the rest.`
-                : " All of them will be replayed, oldest first."}
-            </p>
-            <p className="text-muted">
-              Each replay is a new delivery. Originals stay dead as a record. Your receiver will get
-              these again, so make sure it is ready to handle duplicates.
-            </p>
-          </>
-        )}
-      </ConfirmDialog>
+      {hasNextPage ? (
+        <div className="mt-5 flex justify-center">
+          <Button variant="secondary" loading={isFetchingNextPage} onClick={() => { void fetchNextPage(); }}>Load more</Button>
+        </div>
+      ) : null}
 
       <Drawer
         open={selected !== null}
-        title={selected ? `Delivery ${selected.id.slice(0, 12)}…` : ""}
-        onClose={() => {
-          setSelected(null);
-        }}
+        title={selected ? `Delivery ${selected.id.slice(0, 10)}…` : ""}
+        onClose={() => { setSelected(null); }}
       >
-        {selected ? (
-          <DeliveryAttemptsView
-            delivery={selected}
-            attempts={attempts.data?.data}
-            loading={attempts.isLoading}
-            error={attempts.error}
-          />
-        ) : null}
+        {selected ? <AttemptsDrawer projectId={projectId} delivery={selected} /> : null}
       </Drawer>
-    </div>
+
+      <Modal open={confirmReplay !== null} title="Replay this delivery?" onClose={() => { setConfirmReplay(null); }}>
+        <div className="space-y-5">
+          <p className="text-sm text-fg-secondary">
+            This creates a new delivery to the same endpoint. The original stays in your history. Your receiver may get the event again, so make sure it handles duplicates.
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => { setConfirmReplay(null); }}>Cancel</Button>
+            <Button
+              loading={replayOne.isPending}
+              onClick={() => {
+                if (!confirmReplay) return;
+                replayOne.mutate(confirmReplay.id, { onSettled: () => { setConfirmReplay(null); } });
+              }}
+            >
+              Replay delivery
+            </Button>
+          </div>
+        </div>
+      </Modal>
+    </>
   );
 }

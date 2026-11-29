@@ -1,109 +1,104 @@
 import { Link, useParams } from "react-router-dom";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ApiError } from "../api/client";
-import { replayEvent } from "../api/deliveries";
-import ConfirmButton from "../components/ConfirmButton";
-import { DeliveryRow } from "../components/DeliveryPanel";
-import ErrorBox from "../components/ErrorBox";
-import JsonView from "../components/JsonView";
+import { Badge, type BadgeProps } from "../components/ui/Badge";
+import { Card } from "../components/ui/Card";
+import { ErrorBanner } from "../components/ui/ErrorBanner";
+import { PageHeader } from "../components/ui/PageHeader";
+import { Skeleton } from "../components/ui/Skeleton";
 import { useEvent } from "../hooks/useEvents";
 import { useEventDeliveries } from "../hooks/useEventDeliveries";
+import type { DeliveryStatus } from "../api/types";
+
+const STATUS_TONE: Record<
+  DeliveryStatus,
+  NonNullable<BadgeProps["tone"]>
+> = {
+  pending: "accent",
+  in_flight: "accent",
+  succeeded: "ok",
+  dead: "danger",
+};
 
 export default function EventDetailPage() {
-  const { projectId = "", eventId = "" } = useParams();
-  const qc = useQueryClient();
+  const { projectId = "", eventId = "" } = useParams<{ projectId: string; eventId: string }>();
   const event = useEvent(projectId, eventId);
   const deliveries = useEventDeliveries(projectId, eventId);
 
-  const replay = useMutation({
-    mutationFn: () => replayEvent(projectId, eventId),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["projects", projectId, "event-deliveries", eventId] });
-    },
-  });
-
-  const rows = deliveries.data?.data ?? [];
-  const failed = rows.filter((d) => d.status === "dead").length;
-  const succeeded = rows.filter((d) => d.status === "succeeded").length;
-
-  const errorMsg =
-    event.error instanceof ApiError
-      ? event.error.message
-      : event.error
-        ? "Failed to load event"
-        : replay.error instanceof ApiError
-          ? replay.error.message
-          : null;
+  const errorText =
+    event.error instanceof ApiError ? event.error.message : event.error ? "Failed to load this event." : null;
 
   return (
-    <div className="space-y-6">
-      <Link to={`/projects/${projectId}/events`} className="text-sm text-muted hover:text-white">
-        ← Back to events
-      </Link>
+    <>
+      <PageHeader
+        title={event.data?.type ?? "Event"}
+        {...(event.data
+          ? { description: `Received ${new Date(event.data.createdAt).toLocaleString()}` }
+          : {})}
+        actions={
+          <Link
+            to={`/projects/${projectId}/events`}
+            className="inline-flex h-9 items-center rounded-xl border border-border bg-surface-strong px-4 text-sm font-medium hover:border-border-strong"
+          >
+            ← All events
+          </Link>
+        }
+      />
 
-      {event.isLoading && <p className="text-muted">Loading event…</p>}
-      <ErrorBox message={errorMsg} />
+      <ErrorBanner message={errorText} />
 
-      {event.data && (
-        <>
-          <header className="flex flex-wrap items-start justify-between gap-4">
-            <div>
-              <p className="text-xs uppercase tracking-wide text-muted">Event</p>
-              <h1 className="font-mono text-xl font-semibold">{event.data.type}</h1>
-              <p className="mt-1 font-mono text-xs text-muted">{event.data.id}</p>
-              <p className="mt-1 text-xs text-muted">
-                Received {new Date(event.data.createdAt).toLocaleString()}
-              </p>
-            </div>
-            <ConfirmButton
-              label="Replay all"
-              confirmLabel="Replay to every endpoint"
-              disabled={replay.isPending || rows.length === 0}
-              onConfirm={() => { replay.mutate(); }}
-            />
-          </header>
-
-          <section className="grid grid-cols-3 gap-3">
-            <div className="rounded-xl border border-border bg-panel p-4">
-              <div className="text-xs uppercase tracking-wide text-muted">Deliveries</div>
-              <div className="mt-1 text-2xl font-semibold">{rows.length}</div>
-            </div>
-            <div className="rounded-xl border border-border bg-panel p-4">
-              <div className="text-xs uppercase tracking-wide text-muted">Succeeded</div>
-              <div className="mt-1 text-2xl font-semibold text-ok">{succeeded}</div>
-            </div>
-            <div className="rounded-xl border border-border bg-panel p-4">
-              <div className="text-xs uppercase tracking-wide text-muted">Dead</div>
-              <div className={`mt-1 text-2xl font-semibold ${failed ? "text-danger" : ""}`}>
-                {failed}
-              </div>
-            </div>
-          </section>
-
-          <section className="space-y-3">
-            <h2 className="text-base font-semibold">Where it was sent</h2>
-            {deliveries.isLoading ? (
-              <p className="text-muted">Loading deliveries…</p>
-            ) : rows.length === 0 ? (
-              <p className="rounded-xl border border-dashed border-border p-6 text-sm text-muted">
-                No endpoint subscribed to this event type when it was received, so nothing was
-                sent. Check the endpoint's event types.
-              </p>
+      <div className="grid gap-6 lg:grid-cols-5">
+        <div className="lg:col-span-2">
+          <Card header={<h2 className="text-sm font-semibold">Payload</h2>}>
+            {event.isLoading ? (
+              <Skeleton className="h-48" />
             ) : (
-              <ul className="space-y-2">
-                {rows.map((d) => (
-                  <DeliveryRow key={d.id} projectId={projectId} delivery={d} />
-                ))}
-              </ul>
+              <pre className="mono max-h-[28rem] overflow-auto rounded-xl bg-black/40 p-4 text-[12px] leading-relaxed text-fg-secondary">
+                {JSON.stringify(event.data?.payload ?? null, null, 2)}
+              </pre>
             )}
-          </section>
+          </Card>
+        </div>
 
-          <section className="space-y-3">
-            <h2 className="text-base font-semibold">Payload</h2>
-            <JsonView value={event.data.payload} />
-          </section>
-        </>
-      )}
-    </div>
+        <div className="lg:col-span-3">
+          <Card header={<h2 className="text-sm font-semibold">Delivery timeline</h2>} padded={false}>
+            {deliveries.isLoading ? (
+              <div className="space-y-3 p-5">
+                <Skeleton className="h-16" />
+                <Skeleton className="h-16" />
+              </div>
+            ) : (deliveries.data?.data.length ?? 0) === 0 ? (
+              <p className="p-5 text-sm text-muted">No deliveries yet. Fan-out is resolving matching endpoints.</p>
+            ) : (
+              <ol className="relative space-y-0 p-5">
+                {(deliveries.data?.data ?? []).map((d, i, arr) => (
+                  <li key={d.id} className="relative flex gap-4 pb-6 last:pb-0">
+                    {i < arr.length - 1 ? (
+                      <span aria-hidden className="absolute left-[11px] top-6 h-full w-px bg-border" />
+                    ) : null}
+                    <span
+                      aria-hidden
+                      className={`relative z-10 mt-1 h-[22px] w-[22px] shrink-0 rounded-full ring-4 ring-bg ${
+                        d.status === "succeeded" ? "bg-ok" : d.status === "dead" ? "bg-danger" : "bg-accent"
+                      }`}
+                    />
+                    <div className="min-w-0 flex-1 rounded-xl border border-border bg-black/20 p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <Badge tone={STATUS_TONE[d.status]}>{d.status.replace("_", " ")}</Badge>
+                        <span className="text-xs text-muted">{d.attemptCount} attempts</span>
+                      </div>
+                      <p className="mono mt-2 truncate text-[11px] text-muted">endpoint {d.endpointId}</p>
+                      {d.deadReason ? <p className="mt-2 text-xs text-danger">{d.deadReason}</p> : null}
+                      <Link to={`/projects/${projectId}/deliveries`} className="mt-3 inline-block text-xs font-medium text-accent hover:underline">
+                        Inspect attempts →
+                      </Link>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </Card>
+        </div>
+      </div>
+    </>
   );
 }

@@ -144,4 +144,18 @@ export class EventsService {
     if (!event) throw new AppError(404, "event_not_found", "Event not found");
     return event;
   }
+
+  async delete(projectId: string, id: string, actorId: string): Promise<void> {
+    if (!(await this.repo.deleteOwned(projectId, id))) {
+      throw new AppError(404, "event_not_found", "Event not found");
+    }
+    await this.audit.record({
+      actorType: "user",
+      actorId,
+      projectId,
+      action: "event.delete",
+      resource: "event",
+      resourceId: id,
+    });
+  }
 }

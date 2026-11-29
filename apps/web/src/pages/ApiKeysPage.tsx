@@ -2,217 +2,130 @@ import { useState, type FormEvent } from "react";
 import { useParams } from "react-router-dom";
 import { ApiError } from "../api/client";
 import type { ApiKeyScope } from "../api/types";
-import ConfirmButton from "../components/ConfirmButton";
-import EmptyState from "../components/EmptyState";
-import ErrorBox from "../components/ErrorBox";
-import FormField from "../components/FormField";
-import { Icons } from "../components/Icons";
-import Modal from "../components/Modal";
-import SecretOnce from "../components/SecretOnce";
-import StatusBadge from "../components/StatusBadge";
+import { Badge } from "../components/ui/Badge";
+import { Button } from "../components/ui/Button";
+import { EmptyState } from "../components/ui/EmptyState";
+import { ErrorBanner } from "../components/ui/ErrorBanner";
+import { FormField } from "../components/ui/FormField";
+import { Input } from "../components/ui/Input";
+import { Modal } from "../components/ui/Modal";
+import { PageHeader } from "../components/ui/PageHeader";
+import { SecretReveal } from "../components/ui/SecretReveal";
+import { Skeleton } from "../components/ui/Skeleton";
 import { useApiKeyMutations, useApiKeys } from "../hooks/useApiKeys";
+import { timeAgo } from "../lib/format";
 
 const SCOPES: { value: ApiKeyScope; help: string }[] = [
   { value: "events:write", help: "Send events to this project" },
   { value: "endpoints:write", help: "Manage endpoints from automation" },
 ];
 
-function errorText(err: unknown): string | null {
+function messageOf(err: unknown): string | null {
   if (!err) return null;
-  return err instanceof ApiError ? err.message : "Something went wrong";
-}
-
-function keyState(k: { revokedAt: string | null; expiresAt: string | null }): string {
-  if (k.revokedAt) return "revoked";
-  if (k.expiresAt && new Date(k.expiresAt) <= new Date()) return "expired";
-  return "active";
+  return err instanceof ApiError ? err.message : "Something went wrong. Try again.";
 }
 
 export default function ApiKeysPage() {
-  const { projectId = "" } = useParams();
+  const { projectId = "" } = useParams<{ projectId: string }>();
   const { data: keys = [], isLoading, error } = useApiKeys(projectId);
   const { create, revoke } = useApiKeyMutations(projectId);
 
-  const [creating, setCreating] = useState(false);
-  const [name, setName] = useState("");
+  const [open, setOpen] = useState<boolean>(false);
+  const [name, setName] = useState<string>("");
   const [scopes, setScopes] = useState<ApiKeyScope[]>(["events:write"]);
-  const [expiresAt, setExpiresAt] = useState("");
   const [issued, setIssued] = useState<string | null>(null);
 
-  function openCreate(): void {
+  const toggleScope = (scope: ApiKeyScope): void => {
+    setScopes((cur) => (cur.includes(scope) ? cur.filter((s) => s !== scope) : [...cur, scope]));
+  };
+
+  const onCreate = async (e: FormEvent<HTMLFormElement>): Promise<void> => {
+    e.preventDefault();
+    const created = await create.mutateAsync({ name: name.trim(), scopes, expiresAt: null });
+    setOpen(false);
     setName("");
     setScopes(["events:write"]);
-    setExpiresAt("");
-    create.reset();
-    setCreating(true);
-  }
-
-  function toggleScope(scope: ApiKeyScope): void {
-    setScopes((current) =>
-      current.includes(scope) ? current.filter((s) => s !== scope) : [...current, scope],
-    );
-  }
-
-  async function onCreate(e: FormEvent<HTMLFormElement>): Promise<void> {
-    e.preventDefault();
-    const created = await create.mutateAsync({
-      name: name.trim(),
-      scopes,
-      expiresAt: expiresAt ? new Date(expiresAt).toISOString() : null,
-    });
-    setCreating(false);
     setIssued(created.key);
-  }
+  };
 
   return (
-    <div className="space-y-5">
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="ui-page-title">API keys</h1>
-          <p className="ui-page-desc">Authenticate event ingest and automation against this project.</p>
-        </div>
-        <button type="button" onClick={openCreate} className="ui-btn-primary">
-          <Icons.plus size={14} />
-          Create key
-        </button>
-      </header>
+    <>
+      <PageHeader
+        title="API keys"
+        description="Keys authenticate your backend when it sends events. Each key is scoped to this project."
+        actions={<Button onClick={() => { create.reset(); setOpen(true); }}>+ Create key</Button>}
+      />
 
-      <ErrorBox message={errorText(error)} />
+      <ErrorBanner message={messageOf(error) ?? messageOf(revoke.error)} />
 
       {isLoading ? (
-        <div className="space-y-2">
-          {[0, 1].map((i) => (
-            <div key={i} className="ui-skeleton h-14" />
-          ))}
+        <div className="space-y-3">
+          <Skeleton className="h-16" />
+          <Skeleton className="h-16" />
         </div>
       ) : keys.length === 0 ? (
-        <EmptyState
-          title="No API keys"
-          body="Create a key to send events from your services."
-          icon={<Icons.key size={20} />}
-          action={
-            <button type="button" onClick={openCreate} className="ui-btn-primary">
-              <Icons.plus size={14} />
-              Create key
-            </button>
-          }
-        />
+        <EmptyState icon="🔑" title="No API keys" body="Create a key, then store it in your backend's environment as WEBHOOK_API_KEY." action={<Button onClick={() => { setOpen(true); }}>Create your first key</Button>} />
       ) : (
-        <div className="ui-table-wrap">
-          <table className="ui-table">
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th>Prefix</th>
-                <th>Scopes</th>
-                <th>Status</th>
-                <th>Last used</th>
-                <th className="text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {keys.map((k) => {
-                const state = keyState(k);
-                return (
-                  <tr key={k.id}>
-                    <td className="font-medium text-fg">{k.name}</td>
-                    <td className="ui-mono text-xs text-muted">{k.prefix}…</td>
-                    <td className="ui-mono text-[11px] text-fg-secondary">
-                      {k.scopes.join(", ")}
-                    </td>
-                    <td>
-                      <StatusBadge status={state === "active" ? "active" : state === "expired" ? "paused" : "disabled"} />
-                    </td>
-                    <td className="text-muted">
-                      {k.lastUsedAt ? new Date(k.lastUsedAt).toLocaleString() : "Never"}
-                    </td>
-                    <td className="text-right">
-                      {state === "active" ? (
-                        <ConfirmButton
-                          label="Revoke"
-                          confirmLabel="Revoke key"
-                          disabled={revoke.isPending}
-                          onConfirm={() => {
-                            revoke.mutate(k.id);
-                          }}
-                        />
-                      ) : (
-                        <span className="text-xs text-faint">—</span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+        <div className="glass overflow-hidden">
+          <ul className="divide-y divide-border">
+            {keys.map((k) => {
+              const revoked = k.revokedAt !== null;
+              return (
+                <li key={k.id} className="flex flex-col gap-3 px-5 py-4 md:flex-row md:items-center md:justify-between">
+                  <div className="min-w-0 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="font-medium">{k.name}</p>
+                      <Badge tone={revoked ? "danger" : "ok"}>{revoked ? "Revoked" : "Active"}</Badge>
+                    </div>
+                    <p className="mono text-xs text-muted">{k.prefix}…</p>
+                    <p className="text-xs text-muted">
+                      {k.scopes.join(" · ")} · last used {timeAgo(k.lastUsedAt)}
+                    </p>
+                  </div>
+                  {!revoked ? (
+                    <Button variant="danger" size="sm" loading={revoke.isPending} onClick={() => { revoke.mutate(k.id); }}>
+                      Revoke
+                    </Button>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
         </div>
       )}
 
-      <Modal open={creating} title="Create API key" onClose={() => {setCreating(false)}}>
-        <form
-          onSubmit={(e) => {
-            void onCreate(e).catch(() => undefined);
-          }}
-          className="space-y-4"
-        >
-          <ErrorBox message={errorText(create.error)} />
+      <Modal open={open} title="Create API key" onClose={() => { setOpen(false); }}>
+        <form onSubmit={(e) => { void onCreate(e).catch(() => undefined); }} className="space-y-5">
+          <ErrorBanner message={messageOf(create.error)} />
           <FormField label="Name">
-            <input
-              required
-              maxLength={100}
-              value={name}
-              onChange={(e) => {
-                setName(e.target.value);
-              }}
-              placeholder="orders-service"
-              className="ui-input"
-            />
+            <Input required maxLength={100} autoFocus value={name} placeholder="checkout-backend" onChange={(e) => { setName(e.target.value); }} />
           </FormField>
           <fieldset className="space-y-2">
-            <legend className="text-[13px] font-medium text-fg-secondary">Scopes</legend>
+            <legend className="mb-2 text-sm font-medium text-fg-secondary">Scopes</legend>
             {SCOPES.map((s) => (
-              <label key={s.value} className="flex items-start gap-3 text-sm">
+              <label key={s.value} className="flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-black/20 p-3.5 transition hover:border-border-strong">
                 <input
                   type="checkbox"
                   checked={scopes.includes(s.value)}
-                  onChange={() => {
-                    toggleScope(s.value);
-                  }}
-                  className="mt-1 accent-[var(--color-accent)]"
+                  onChange={() => { toggleScope(s.value); }}
+                  className="mt-1 accent-accent"
                 />
                 <span>
-                  <span className="ui-mono text-xs">{s.value}</span>
-                  <span className="block text-xs text-muted">{s.help}</span>
+                  <span className="mono block text-xs text-fg">{s.value}</span>
+                  <span className="text-xs text-muted">{s.help}</span>
                 </span>
               </label>
             ))}
           </fieldset>
-          <FormField label="Expires (optional)">
-            <input
-              type="datetime-local"
-              value={expiresAt}
-              onChange={(e) => {
-                setExpiresAt(e.target.value);
-              }}
-              className="ui-input"
-            />
-          </FormField>
-          <button
-            type="submit"
-            disabled={create.isPending || name.trim().length === 0 || scopes.length === 0}
-            className="ui-btn-primary w-full"
-          >
-            {create.isPending ? "Creating…" : "Create key"}
-          </button>
+          <Button type="submit" className="w-full" loading={create.isPending} disabled={name.trim().length === 0 || scopes.length === 0}>
+            Create key
+          </Button>
         </form>
       </Modal>
 
-      <Modal open={issued !== null} title="API key created" onClose={() => {setIssued(null)}}>
-        {issued ? <SecretOnce label="API key" value={issued} /> : null}
-        <button type="button" onClick={() => {setIssued(null)}} className="ui-btn-secondary mt-4 w-full">
-          I have saved it
-        </button>
+      <Modal open={issued !== null} title="Your new API key" onClose={() => { setIssued(null); }}>
+        {issued ? <SecretReveal label="API key" value={issued} onDone={() => { setIssued(null); }} /> : null}
       </Modal>
-    </div>
+    </>
   );
 }

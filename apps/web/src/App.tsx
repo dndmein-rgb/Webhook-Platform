@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider } from "./auth/AuthContext";
 import RequireAuth from "./auth/RequireAuth";
-import Layout from "./components/Layout";
+import AppShell from "./components/shell/AppShell";
 import ActivityPage from "./pages/ActivityPage";
 import ApiKeysPage from "./pages/ApiKeysPage";
 import ConnectPage from "./pages/ConnectPage";
@@ -12,7 +12,6 @@ import EventDetailPage from "./pages/EventDetailPage";
 import EventsPage from "./pages/EventsPage";
 import LoginPage from "./pages/LoginPage";
 import NotFoundPage from "./pages/NotFoundPage";
-import ProjectLayout from "./pages/ProjectLayout";
 import ProjectOverview from "./pages/ProjectOverview";
 import ProjectsPage from "./pages/ProjectsPage";
 import RegisterPage from "./pages/RegisterPage";
@@ -33,10 +32,9 @@ export default function App() {
             <Route path="/register" element={<RegisterPage />} />
 
             <Route element={<RequireAuth />}>
-              <Route element={<Layout />}>
+              <Route element={<AppShell />}>
                 <Route path="/projects" element={<ProjectsPage />} />
-
-                <Route path="/projects/:projectId" element={<ProjectLayout />}>
+                <Route path="/projects/:projectId">
                   <Route index element={<ProjectOverview />} />
                   <Route path="connect" element={<ConnectPage />} />
                   <Route path="endpoints" element={<EndpointsPage />} />
@@ -46,7 +44,6 @@ export default function App() {
                   <Route path="deliveries" element={<DeliveriesPage />} />
                   <Route path="activity" element={<ActivityPage />} />
                 </Route>
-
                 <Route path="/" element={<Navigate to="/projects" replace />} />
                 <Route path="*" element={<NotFoundPage />} />
               </Route>
