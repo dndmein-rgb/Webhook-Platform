@@ -140,7 +140,9 @@ jobs:
       - docker
       - secrets
 
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    # Disabled until a release platform and image push are configured.
+    # Re-enable by removing the `false &&` below.
+    if: false && github.ref == 'refs/heads/main' && github.event_name == 'push'
 
     runs-on: ubuntu-latest
 
