@@ -51,6 +51,8 @@ import type { DeliveriesService } from "./modules/deliveries/deliveries.service.
 import { createDeliveriesRouter } from "./modules/deliveries/deliveries.routes.js";
 import type { AuditService } from "./modules/audit/audit.service.js";
 import { createAuditRouter } from "./modules/audit/audit.routes.js";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 export interface AppDeps {
   env: Env;
@@ -196,6 +198,15 @@ export function createApp(d: AppDeps): Express {
   app.get("/metrics", async (_req, res) => {
     res.setHeader("content-type", d.metrics.registry.contentType);
     res.end(await d.metrics.registry.metrics());
+  });
+
+  const webDist =
+    process.env.WEB_DIST_DIR ??
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../web/dist");
+
+  app.use(express.static(webDist, { index: false, maxAge: "1h" }));
+  app.get(/^\/(?!v1\/|metrics|livez|readyz).*/, (_req, res) => {
+    res.sendFile(path.join(webDist, "index.html"));
   });
 
   // ── 404 + Error handler ───────────────────────────────────
