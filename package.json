@@ -15,7 +15,7 @@
     "format:check": "prettier --check .",
     "deps:check": "depcruise apps/api/src apps/worker/src apps/mock-receiver/src packages/domain/src packages/observability/src --config .dependency-cruiser.cjs",
     "deps:verify": "node scripts/verify-boundaries.mjs",
-    "prepare": "husky"
+    "prepare": "husky || true"
   },
   "devDependencies": {
     "@commitlint/cli": "^19.6.0",
